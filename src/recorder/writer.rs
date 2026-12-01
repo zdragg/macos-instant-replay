@@ -207,8 +207,7 @@ pub(super) struct Segments {
 }
 
 impl Segments {
-    /// Returns None if not even the init segment exists yet.
-    pub fn get(&self) -> Vec<impl AsRef<[u8]>> {
+    pub(super) fn get(&self) -> Vec<impl AsRef<[u8]>> {
         // Wait for the next segment to be outputted
         let mut separable_segments_guard = self.separable_segments.lock().unwrap();
         let current_gen = self.generation.load(Ordering::Relaxed);

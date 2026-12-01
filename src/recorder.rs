@@ -14,9 +14,6 @@ use crate::recorder::{stream::Stream, writer::Segments};
 
 /// A recorder.
 ///
-/// `length_limit` dictates how much video will be stored in the buffer before
-/// older segments are thrown away
-///
 /// [`Recorder::start()`] starts the recorder and returns a handle. \
 /// [`Recorder::get()`] returns an iterator of bytes that can be combined into a HEVC MPEG-4 video.
 pub struct Recorder {

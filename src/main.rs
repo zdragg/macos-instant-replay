@@ -23,7 +23,7 @@ fn main() {
     write_to("output3.mp4", bytes);
 }
 
-fn write_to<'a>(path: impl AsRef<Path>, segments: impl IntoIterator<Item = impl AsRef<[u8]>>) {
+fn write_to(path: impl AsRef<Path>, segments: impl IntoIterator<Item = impl AsRef<[u8]>>) {
     let file = File::create(path.as_ref()).unwrap();
     let mut buf_writer = BufWriter::new(file);
 
