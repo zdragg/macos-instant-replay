@@ -73,13 +73,22 @@ impl Writer {
             .writer_and_input
             .get_or_init(|| self.first_frame_init(frame));
 
-        if is_keyframe(frame) {
+        let is_keyframe = is_keyframe(frame);
+        if is_keyframe {
+            // Make everything before the keyframe one segment
             unsafe { writer.flushSegment() };
+
+            // Cannot drop keyframes, so wait
+            while unsafe { !writer_in.isReadyForMoreMediaData() } {
+                std::hint::spin_loop();
+            }
+        } else {
+            // Not a keyframe, safe to drop
+            if unsafe { !writer_in.isReadyForMoreMediaData() } {
+                return;
+            }
         }
 
-        if unsafe { !writer_in.isReadyForMoreMediaData() } {
-            return;
-        }
         let append_succeeded = unsafe { writer_in.appendSampleBuffer(&frame) };
         if !append_succeeded {
             panic!(
