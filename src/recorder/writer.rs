@@ -2,6 +2,7 @@ use core::panic;
 use std::{
     cell::OnceCell,
     collections::VecDeque,
+    ptr::NonNull,
     sync::{
         Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -18,7 +19,8 @@ use objc2_av_foundation::{
 };
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_media::{
-    CMSampleBuffer, CMTime, CMTimeFlags, kCMSampleAttachmentKey_NotSync, kCMTimeIndefinite,
+    CMSampleBuffer, CMSampleTimingInfo, CMTime, CMTimeFlags, kCMSampleAttachmentKey_NotSync,
+    kCMTimeIndefinite, kCMTimeInvalid, kCMTimeZero,
 };
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
@@ -47,7 +49,7 @@ fn spawn_thread(to_writer: Receiver<EncodedCMSampleBuffer>, segments: Arc<Segmen
 }
 
 struct Writer {
-    writer_and_input: OnceCell<FirstFrameInit>,
+    first_frame_init: OnceCell<FirstFrameInit>,
     writer_out: Retained<WriterOutput>,
 }
 
@@ -55,13 +57,14 @@ struct Writer {
 struct FirstFrameInit {
     writer: Retained<AVAssetWriter>,
     writer_in: Retained<AVAssetWriterInput>,
+    base_pts: CMTime,
 }
 
 impl Writer {
     fn new(segments: Arc<Segments>) -> Self {
         let writer_out = WriterOutput::new(segments);
         Self {
-            writer_and_input: OnceCell::new(),
+            first_frame_init: OnceCell::new(),
             writer_out,
         }
     }
@@ -69,11 +72,18 @@ impl Writer {
     /// Feed a frame.
     fn feed(&self, frame: &CMSampleBuffer) {
         // runs initialization code on the first frame only
-        let FirstFrameInit { writer, writer_in } = self
-            .writer_and_input
+        let FirstFrameInit {
+            writer,
+            writer_in,
+            base_pts,
+        } = self
+            .first_frame_init
             .get_or_init(|| self.first_frame_init(frame));
 
-        let is_keyframe = is_keyframe(frame);
+        // offset by first frame's time
+        let frame = offset_timing(frame, *base_pts);
+
+        let is_keyframe = is_keyframe(&frame);
         if is_keyframe {
             // Make everything before the keyframe one segment
             unsafe { writer.flushSegment() };
@@ -139,7 +149,8 @@ impl Writer {
         };
 
         // Start writing!
-        let start_timestamp = unsafe { frame.presentation_time_stamp() };
+        let first_frame_pts = unsafe { frame.presentation_time_stamp() };
+        println!("first pts: {:?}", first_frame_pts);
         if unsafe { !writer.startWriting() } {
             // Start failed.
             panic!(
@@ -149,10 +160,14 @@ impl Writer {
             )
         }
         unsafe {
-            writer.startSessionAtSourceTime(start_timestamp);
+            writer.startSessionAtSourceTime(kCMTimeZero);
         };
 
-        FirstFrameInit { writer, writer_in }
+        FirstFrameInit {
+            writer,
+            writer_in,
+            base_pts: first_frame_pts,
+        }
     }
 }
 
@@ -181,6 +196,71 @@ fn is_keyframe(buffer: &CMSampleBuffer) -> bool {
         // No NotSync -> yes keyframe
         None => true,
     }
+}
+
+fn offset_timing(buffer: &CMSampleBuffer, base_offset: CMTime) -> CFRetained<CMSampleBuffer> {
+    // get required number of timing entries
+    let mut timings_count = 0;
+    let status =
+        unsafe { buffer.sample_timing_info_array(0, std::ptr::null_mut(), &mut timings_count) };
+    assert_eq!(status, 0, "get sample timing info failed: {status}");
+    assert!(
+        timings_count > 0,
+        "requested a negative number of timing entries allocated"
+    );
+
+    // Get the actual timing entries.
+    // Even though `sample_timing_info_array()` expects a C array (which would be a
+    // pointer to the first item in the heap), Vec<CMSampleTimingInfo> is OK to use
+    // here, because:
+    // 1. Vec<T> also stores its contents in a contiguous block of memory.
+    // 2. CMSampleTimingInfo is #[repr(C)].
+    // Since Vec::as_mut_ptr(&mut self) returns a pointer to the buffer in heap
+    // (which would be a pointer to the first item in the allocated memory), the
+    // framework finds exactly what it expects.
+    let mut timings_array = vec![
+        CMSampleTimingInfo {
+            duration: unsafe { kCMTimeInvalid },
+            presentationTimeStamp: unsafe { kCMTimeInvalid },
+            decodeTimeStamp: unsafe { kCMTimeInvalid },
+        };
+        timings_count as usize
+    ];
+    let status = unsafe {
+        buffer.sample_timing_info_array(
+            timings_count,
+            timings_array.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, 0, "get sample timing info failed: {status}");
+
+    for timing in &mut timings_array {
+        timing.presentationTimeStamp =
+            unsafe { timing.presentationTimeStamp.subtract(base_offset) };
+        timing.decodeTimeStamp = unsafe { timing.decodeTimeStamp.subtract(base_offset) };
+    }
+
+    let mut offset_frame_ptr = std::ptr::null_mut();
+    let status = unsafe {
+        CMSampleBuffer::create_copy_with_new_timing(
+            None,
+            buffer,
+            timings_count,
+            timings_array.as_ptr(),
+            NonNull::from_mut(&mut offset_frame_ptr),
+        )
+    };
+    assert_eq!(
+        status, 0,
+        "creating frame copy with new timing failed: {status}"
+    );
+
+    let Some(nonnull_offset_frame_ptr) = NonNull::new(offset_frame_ptr) else {
+        panic!("creating frame copy with new timing failed");
+    };
+
+    unsafe { CFRetained::from_raw(nonnull_offset_frame_ptr) }
 }
 
 #[derive(Clone)]
