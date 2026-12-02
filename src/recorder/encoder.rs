@@ -10,7 +10,8 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, kCFAl
 use objc2_core_media::{CMSampleBuffer, kCMTimeInvalid, kCMVideoCodecType_HEVC};
 use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
-    kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, kVTEncodeFrameOptionKey_ForceKeyFrame,
+    kVTCompressionPropertyKey_AllowOpenGOP, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+    kVTEncodeFrameOptionKey_ForceKeyFrame,
 };
 
 use crate::recorder::EncoderCommand;
@@ -73,14 +74,21 @@ impl Encoder {
         };
         let session = unsafe { CFRetained::from_raw(nonnull_session_ptr) };
 
-        // Maximum 1 second between keyframes
         unsafe {
+            // Maximum 1 second between keyframes
             VTSessionSetProperty(
                 &session,
                 kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
                 Some(&CFNumber::new_i32(1)),
-            )
-        };
+            );
+
+            // Only allow frames to reference the latest keyframe
+            VTSessionSetProperty(
+                &session,
+                kVTCompressionPropertyKey_AllowOpenGOP,
+                Some(&CFBoolean::new(false)),
+            );
+        }
 
         Encoder {
             session,
