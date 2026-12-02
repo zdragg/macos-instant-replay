@@ -23,7 +23,7 @@ pub(super) fn spawn(
     to_writer: Sender<EncodedCMSampleBuffer>,
 ) {
     std::thread::spawn(move || {
-        let writer = Encoder::new(width, height, to_writer);
+        let writer = VideoEncoder::new(width, height, to_writer);
         while let Ok(command) = from_stream.recv() {
             match command {
                 EncoderCommand::Encode(frame) => {
@@ -38,18 +38,14 @@ pub(super) fn spawn(
     });
 }
 
-pub(super) struct Encoder {
+struct VideoEncoder {
     session: CFRetained<VTCompressionSession>,
     encoder_out_ptr: *mut Sender<EncodedCMSampleBuffer>,
     force_keyframe: Cell<bool>,
 }
 
-impl Encoder {
-    pub(super) fn new(
-        width: usize,
-        height: usize,
-        encoder_out: Sender<EncodedCMSampleBuffer>,
-    ) -> Self {
+impl VideoEncoder {
+    fn new(width: usize, height: usize, encoder_out: Sender<EncodedCMSampleBuffer>) -> Self {
         let encoder_out_ptr = Box::into_raw(Box::new(encoder_out));
 
         // Setup compression session
@@ -90,14 +86,14 @@ impl Encoder {
             );
         }
 
-        Encoder {
+        VideoEncoder {
             session,
             encoder_out_ptr,
             force_keyframe: Cell::new(false),
         }
     }
 
-    pub(super) fn encode(&self, cm_buffer: &CMSampleBuffer) {
+    fn encode(&self, cm_buffer: &CMSampleBuffer) {
         let Some(cv_buffer) = (unsafe { cm_buffer.image_buffer() }) else {
             return;
         };
@@ -172,7 +168,7 @@ unsafe extern "C-unwind" fn on_encoded(
 // Runs after `encoder_in` is dropped and the thread finishes.
 // Finishes the compression session so it stops using the encoded frame sender,
 // then drops the encoded frame sender.
-impl Drop for Encoder {
+impl Drop for VideoEncoder {
     fn drop(&mut self) {
         // Invalid time will emit all pending frames from the session.
         unsafe { self.session.complete_frames(kCMTimeInvalid) };

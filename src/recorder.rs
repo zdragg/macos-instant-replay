@@ -1,6 +1,6 @@
 //! Pick using Picker, then Stream -> Encoder -> Writer.
 
-mod encoder;
+mod encoder_video;
 mod picker;
 mod stream;
 mod writer;
@@ -39,7 +39,7 @@ impl Recorder {
         let (to_encoder, from_stream) = std::sync::mpsc::channel();
         let (to_writer, from_encoder) = std::sync::mpsc::channel();
         let stream = Stream::start(content_filter, width, height, to_encoder.clone());
-        encoder::spawn(width, height, from_stream, to_writer);
+        encoder_video::spawn(width, height, from_stream, to_writer);
         let writer_output = writer::spawn(from_encoder, length_limit);
 
         Some(Self {
