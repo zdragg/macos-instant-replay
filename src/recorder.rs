@@ -19,7 +19,7 @@ use crate::recorder::{stream::Stream, writer::Segments};
 pub struct Recorder {
     _stream: Stream, // kept alive here
     writer_output: Arc<Segments>,
-    to_encoder: Sender<EncoderCommand>, // Send commands to encoder
+    to_encoder: Sender<VideoEncoderCommand>, // Send commands to encoder
 }
 
 impl Recorder {
@@ -50,19 +50,19 @@ impl Recorder {
     }
 
     pub fn get(&self) -> Vec<impl AsRef<[u8]>> {
-        self.force_keyframe();
+        // Force a keyframe ASAP, then a new segment will form
+        self.to_encoder
+            .send(VideoEncoderCommand::ForceKeyframe)
+            .unwrap();
+        // Blocks until a new segment comes out
         self.writer_output.get()
-    }
-
-    fn force_keyframe(&self) {
-        self.to_encoder.send(EncoderCommand::ForceKeyframe).unwrap();
     }
 }
 
-enum EncoderCommand {
-    Encode(CFRetained<CMSampleBuffer>),
+enum VideoEncoderCommand {
+    EncodeFrame(CFRetained<CMSampleBuffer>),
     ForceKeyframe,
 }
 
 // SAFETY: The stream probably wouldn't modify the buffer after outputting it
-unsafe impl Send for EncoderCommand {}
+unsafe impl Send for VideoEncoderCommand {}

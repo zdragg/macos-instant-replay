@@ -12,7 +12,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType,
 };
 
-use crate::recorder::EncoderCommand;
+use crate::recorder::VideoEncoderCommand;
 
 pub(super) struct Stream {
     stream: Retained<SCStream>,
@@ -25,7 +25,7 @@ impl Stream {
         content_filter: Retained<SCContentFilter>,
         width: usize,
         height: usize,
-        to_encoder: Sender<EncoderCommand>,
+        to_encoder: Sender<VideoEncoderCommand>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -85,7 +85,7 @@ impl Drop for Stream {
 }
 
 struct StreamOutputHandlerIVars {
-    stream_out: Sender<EncoderCommand>,
+    stream_out: Sender<VideoEncoderCommand>,
 }
 
 define_class!(
@@ -111,14 +111,14 @@ define_class!(
 
             self.ivars()
                 .stream_out
-                .send(EncoderCommand::Encode(sample_buffer.retain()))
+                .send(VideoEncoderCommand::EncodeFrame(sample_buffer.retain()))
                 .expect("receiver dropped");
         }
     }
 );
 
 impl StreamOutputHandler {
-    fn new(stream_out: Sender<EncoderCommand>) -> Retained<Self> {
+    fn new(stream_out: Sender<VideoEncoderCommand>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { stream_out });
         unsafe { msg_send![super(this), init] }
     }

@@ -280,7 +280,7 @@ impl Segments {
         // this thread: push segment and drop guard
         // consumer thread: load generation, finds N
         // consumer thread: tries to get frame, so acquire guard
-        // consumer thread: checks generation: generation is still N! prepare to sleep
+        // consumer thread: checks generation: generation is still N, prepare to sleep
         // this thread: N += 1 and notify_one()
         // consumer thread: NOT in sleep yet, so notify_one() does nothing.
         // consumer thread: goes to sleep until the next segment push wakes it up

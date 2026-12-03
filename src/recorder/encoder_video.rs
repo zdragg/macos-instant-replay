@@ -14,22 +14,22 @@ use objc2_video_toolbox::{
     kVTEncodeFrameOptionKey_ForceKeyFrame,
 };
 
-use crate::recorder::EncoderCommand;
+use crate::recorder::VideoEncoderCommand;
 
 pub(super) fn spawn(
     width: usize,
     height: usize,
-    from_stream: Receiver<EncoderCommand>,
+    from_stream: Receiver<VideoEncoderCommand>,
     to_writer: Sender<EncodedCMSampleBuffer>,
 ) {
     std::thread::spawn(move || {
         let writer = VideoEncoder::new(width, height, to_writer);
         while let Ok(command) = from_stream.recv() {
             match command {
-                EncoderCommand::Encode(frame) => {
+                VideoEncoderCommand::EncodeFrame(frame) => {
                     writer.encode(&frame);
                 }
-                EncoderCommand::ForceKeyframe => {
+                VideoEncoderCommand::ForceKeyframe => {
                     writer.force_keyframe.set(true);
                 }
             }
