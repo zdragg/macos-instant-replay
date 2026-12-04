@@ -157,7 +157,7 @@ impl Writer {
     }
 }
 
-// <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_isdependedonbyothers>
+// <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_notsync>
 fn is_keyframe(buffer: &CMSampleBuffer) -> bool {
     let dict = get_attachment(buffer);
     match dict.get(unsafe { kCMSampleAttachmentKey_NotSync }) {
@@ -201,7 +201,7 @@ fn get_attachment(buffer: &CMSampleBuffer) -> CFRetained<CFDictionary<CFString, 
 }
 
 #[derive(Clone)]
-struct SegmentData(Retained<NSData>);
+pub(super) struct SegmentData(Retained<NSData>);
 
 // SAFETY: Segment data is probably immutable.
 unsafe impl Send for SegmentData {}
@@ -224,7 +224,7 @@ pub(super) struct Segments {
 }
 
 impl Segments {
-    pub(super) fn get(&self) -> Vec<impl AsRef<[u8]>> {
+    pub(super) fn get(&self) -> Vec<SegmentData> {
         // Wait for the next segment to be outputted
         let mut separable_segments_guard = self.separable_segments.lock().unwrap();
         let current_gen = self.generation.load(Ordering::Relaxed);

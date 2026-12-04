@@ -1,6 +1,7 @@
 //! Pick using Picker, then Stream -> Encoder -> Writer.
 
 mod encoder_video;
+mod offset;
 mod picker;
 mod stream;
 mod writer;
@@ -49,13 +50,14 @@ impl Recorder {
         })
     }
 
-    pub fn get(&self) -> Vec<impl AsRef<[u8]>> {
+    pub fn get(&self) -> impl Iterator<Item = impl AsRef<[u8]>> {
         // Force a keyframe ASAP, then a new segment will form
         self.to_encoder
             .send(VideoEncoderCommand::ForceKeyframe)
             .unwrap();
         // Blocks until a new segment comes out
-        self.writer_output.get()
+        let bytes = self.writer_output.get();
+        offset::offset(bytes)
     }
 }
 
