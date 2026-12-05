@@ -73,12 +73,12 @@ impl Writer {
             .first_frame_init
             .get_or_init(|| self.first_frame_init(frame));
 
-        if is_keyframe(&frame) {
+        if is_keyframe(frame) {
             // Make everything before the keyframe one segment
             unsafe { writer.flushSegment() };
         }
 
-        if is_depended_on(&frame) {
+        if is_depended_on(frame) {
             // Cannot drop if depended on, so wait
             while unsafe { !writer_in.isReadyForMoreMediaData() } {
                 std::hint::spin_loop();
@@ -90,7 +90,7 @@ impl Writer {
             }
         }
 
-        let append_succeeded = unsafe { writer_in.appendSampleBuffer(&frame) };
+        let append_succeeded = unsafe { writer_in.appendSampleBuffer(frame) };
         if !append_succeeded {
             panic!(
                 "appending sample buffer to writer failed, writer status: {:?}, error: {:?}",
@@ -124,7 +124,7 @@ impl Writer {
             AVAssetWriter::initWithContentType(
                 AVAssetWriter::alloc(),
                 &UTType::typeWithIdentifier(
-                    &AVFileTypeMPEG4.expect("AVFileType MPEG4 should be avaiable"),
+                    AVFileTypeMPEG4.expect("AVFileType MPEG4 should be avaiable"),
                 )
                 .expect("system should know the mpeg-4 identifier"),
             )
@@ -194,10 +194,9 @@ fn get_attachment(buffer: &CMSampleBuffer) -> CFRetained<CFDictionary<CFString, 
     // The buffer is guaranteed to have one and only one sample
     // (from the check on the sender side of the channel)
     // which means that there should be one and only one attachment.
-    let dict = attachments
+    attachments
         .get(0)
-        .expect("The CMSampleBuffer should have an attachment");
-    dict
+        .expect("The CMSampleBuffer should have an attachment")
 }
 
 #[derive(Clone)]
@@ -257,7 +256,7 @@ impl Segments {
     }
 
     fn insert_init_segment(&self, segment_data: SegmentData) {
-        if let Err(_) = self.init_segment.set(segment_data) {
+        if self.init_segment.set(segment_data).is_err() {
             panic!("trying to insert init segment when it already exists");
         }
     }

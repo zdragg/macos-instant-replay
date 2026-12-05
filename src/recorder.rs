@@ -57,7 +57,7 @@ impl Recorder {
             .unwrap();
         // Blocks until a new segment comes out
         let bytes = self.writer_output.get();
-        offset::offset(bytes)
+        offset::rebase_timestamps(bytes)
     }
 }
 

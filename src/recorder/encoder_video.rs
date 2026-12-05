@@ -82,7 +82,7 @@ impl VideoEncoder {
             VTSessionSetProperty(
                 &session,
                 kVTCompressionPropertyKey_AllowOpenGOP,
-                Some(&CFBoolean::new(false)),
+                Some(CFBoolean::new(false)),
             );
         }
 
