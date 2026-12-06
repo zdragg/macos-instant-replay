@@ -23,7 +23,7 @@ use objc2_core_media::{
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
 
-use crate::recorder::encoder_video::EncodedCMSampleBuffer;
+use crate::recorder::EncodedCMSampleBuffer;
 
 /// Starts the writer thread. The thread will block on the input and output frames
 /// to the returned `Arc<Segments>`.

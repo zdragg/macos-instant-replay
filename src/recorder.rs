@@ -1,12 +1,16 @@
 //! Pick using Picker, then Stream -> Encoder -> Writer.
 
+mod encoder_audio;
 mod encoder_video;
 mod offset;
 mod picker;
 mod stream;
 mod writer;
 
-use std::sync::{Arc, mpsc::Sender};
+use std::{
+    ops::Deref,
+    sync::{Arc, mpsc::Sender},
+};
 
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
@@ -37,16 +41,24 @@ impl Recorder {
             (rect.height * f64::from(point_pixel_scale)).round() as usize,
         );
 
-        let (to_encoder, from_stream) = std::sync::mpsc::channel();
+        let (to_video_encoder, from_video_stream) = std::sync::mpsc::channel();
+        let (to_audio_encoder, from_audio_stream) = std::sync::mpsc::channel();
         let (to_writer, from_encoder) = std::sync::mpsc::channel();
-        let stream = Stream::start(content_filter, width, height, to_encoder.clone());
-        encoder_video::spawn(width, height, from_stream, to_writer);
+        let stream = Stream::start(
+            content_filter,
+            width,
+            height,
+            to_video_encoder.clone(),
+            to_audio_encoder,
+        );
+        encoder_video::spawn(width, height, from_video_stream, to_writer.clone());
+        encoder_audio::spawn(from_audio_stream, to_writer);
         let writer_output = writer::spawn(from_encoder, length_limit);
 
         Some(Self {
             _stream: stream,
             writer_output,
-            to_encoder,
+            to_encoder: to_video_encoder,
         })
     }
 
@@ -62,9 +74,26 @@ impl Recorder {
 }
 
 enum VideoEncoderCommand {
-    EncodeFrame(CFRetained<CMSampleBuffer>),
+    Encode(CFRetained<CMSampleBuffer>),
     ForceKeyframe,
+}
+
+enum AudioEncoderCommand {
+    Encode(CFRetained<CMSampleBuffer>),
 }
 
 // SAFETY: The stream probably wouldn't modify the buffer after outputting it
 unsafe impl Send for VideoEncoderCommand {}
+unsafe impl Send for AudioEncoderCommand {}
+
+pub(super) struct EncodedCMSampleBuffer(CFRetained<CMSampleBuffer>);
+
+impl Deref for EncodedCMSampleBuffer {
+    type Target = CMSampleBuffer;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+// SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
+unsafe impl Send for EncodedCMSampleBuffer {}

@@ -12,7 +12,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType,
 };
 
-use crate::recorder::VideoEncoderCommand;
+use crate::recorder::{AudioEncoderCommand, VideoEncoderCommand};
 
 pub(super) struct Stream {
     stream: Retained<SCStream>,
@@ -25,14 +25,17 @@ impl Stream {
         content_filter: Retained<SCContentFilter>,
         width: usize,
         height: usize,
-        to_encoder: Sender<VideoEncoderCommand>,
+        to_video_encoder: Sender<VideoEncoderCommand>,
+        to_audio_encoder: Sender<AudioEncoderCommand>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
             stream_config.setCaptureResolution(SCCaptureResolutionType::Best);
             stream_config.setWidth(width);
             stream_config.setHeight(height);
+            stream_config.setCapturesAudio(true);
         };
+
         let stream_delegate = StreamDelegate::new();
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
@@ -44,12 +47,19 @@ impl Stream {
         };
 
         // Add output handler
-        let stream_output_handler = StreamOutputHandler::new(to_encoder);
+        let stream_output_handler = StreamOutputHandler::new(to_video_encoder, to_audio_encoder);
         unsafe {
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
                     ProtocolObject::from_ref(&*stream_output_handler),
                     SCStreamOutputType::Screen,
+                    None,
+                )
+                .expect("failed to add output to stream");
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*stream_output_handler),
+                    SCStreamOutputType::Audio,
                     None,
                 )
                 .expect("failed to add output to stream");
@@ -85,7 +95,8 @@ impl Drop for Stream {
 }
 
 struct StreamOutputHandlerIVars {
-    stream_out: Sender<VideoEncoderCommand>,
+    video_out: Sender<VideoEncoderCommand>,
+    audio_out: Sender<AudioEncoderCommand>,
 }
 
 define_class!(
@@ -103,23 +114,38 @@ define_class!(
             sample_buffer: &CMSampleBuffer,
             r#type: SCStreamOutputType,
         ) {
-            assert_eq!(
-                r#type,
-                SCStreamOutputType::Screen,
-                "SCStream output type is not Screen"
-            );
+            match r#type {
+                SCStreamOutputType::Screen => self
+                    .ivars()
+                    .video_out
+                    .send(VideoEncoderCommand::Encode(sample_buffer.retain()))
+                    .expect("receiver dropped"),
 
-            self.ivars()
-                .stream_out
-                .send(VideoEncoderCommand::EncodeFrame(sample_buffer.retain()))
-                .expect("receiver dropped");
+                SCStreamOutputType::Audio => self
+                    .ivars()
+                    .audio_out
+                    .send(AudioEncoderCommand::Encode(sample_buffer.retain()))
+                    .expect("receiver dropped"),
+                _ => {
+                    panic!(
+                        "expected SCStream output type Screen or Audio, found {:?}",
+                        r#type
+                    )
+                }
+            }
         }
     }
 );
 
 impl StreamOutputHandler {
-    fn new(stream_out: Sender<VideoEncoderCommand>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { stream_out });
+    fn new(
+        video_out: Sender<VideoEncoderCommand>,
+        audio_out: Sender<AudioEncoderCommand>,
+    ) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars {
+            video_out,
+            audio_out,
+        });
         unsafe { msg_send![super(this), init] }
     }
 }

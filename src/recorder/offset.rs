@@ -69,7 +69,6 @@ fn patch(first_dts: &mut Option<u64>, moof_bytes: &[u8]) -> Vec<u8> {
         moof.traf_boxes
             .iter()
             .map(|traf_box| {
-                // find the smallest dts in the first segment
                 let tfdt_box = traf_box
                     .tfdt_box
                     .as_ref()

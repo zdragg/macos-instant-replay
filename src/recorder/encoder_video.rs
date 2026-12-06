@@ -14,7 +14,7 @@ use objc2_video_toolbox::{
     kVTEncodeFrameOptionKey_ForceKeyFrame,
 };
 
-use crate::recorder::VideoEncoderCommand;
+use crate::recorder::{EncodedCMSampleBuffer, VideoEncoderCommand};
 
 pub(super) fn spawn(
     width: usize,
@@ -23,14 +23,14 @@ pub(super) fn spawn(
     to_writer: Sender<EncodedCMSampleBuffer>,
 ) {
     std::thread::spawn(move || {
-        let writer = VideoEncoder::new(width, height, to_writer);
+        let encoder = VideoEncoder::new(width, height, to_writer);
         while let Ok(command) = from_stream.recv() {
             match command {
-                VideoEncoderCommand::EncodeFrame(frame) => {
-                    writer.encode(&frame);
+                VideoEncoderCommand::Encode(buffer) => {
+                    encoder.encode(&buffer);
                 }
                 VideoEncoderCommand::ForceKeyframe => {
-                    writer.force_keyframe.set(true);
+                    encoder.force_keyframe.set(true);
                 }
             }
         }
@@ -40,13 +40,13 @@ pub(super) fn spawn(
 
 struct VideoEncoder {
     session: CFRetained<VTCompressionSession>,
-    encoder_out_ptr: *mut Sender<EncodedCMSampleBuffer>,
+    to_writer: *mut Sender<EncodedCMSampleBuffer>,
     force_keyframe: Cell<bool>,
 }
 
 impl VideoEncoder {
     fn new(width: usize, height: usize, encoder_out: Sender<EncodedCMSampleBuffer>) -> Self {
-        let encoder_out_ptr = Box::into_raw(Box::new(encoder_out));
+        let to_writer = Box::into_raw(Box::new(encoder_out));
 
         // Setup compression session
         let mut session_ptr = std::ptr::null_mut();
@@ -60,7 +60,7 @@ impl VideoEncoder {
                 None,
                 None,
                 Some(on_encoded),
-                encoder_out_ptr.cast(),
+                to_writer.cast(),
                 NonNull::from_mut(&mut session_ptr),
             )
         };
@@ -88,13 +88,13 @@ impl VideoEncoder {
 
         VideoEncoder {
             session,
-            encoder_out_ptr,
+            to_writer,
             force_keyframe: Cell::new(false),
         }
     }
 
-    fn encode(&self, cm_buffer: &CMSampleBuffer) {
-        let Some(cv_buffer) = (unsafe { cm_buffer.image_buffer() }) else {
+    fn encode(&self, buffer: &CMSampleBuffer) {
+        let Some(cv_buffer) = (unsafe { buffer.image_buffer() }) else {
             return;
         };
 
@@ -113,8 +113,8 @@ impl VideoEncoder {
         let status = unsafe {
             self.session.encode_frame(
                 &cv_buffer,
-                cm_buffer.presentation_time_stamp(),
-                cm_buffer.duration(),
+                buffer.presentation_time_stamp(),
+                buffer.duration(),
                 frame_properties.as_ref().map(|dict| dict.as_opaque()),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -124,20 +124,8 @@ impl VideoEncoder {
     }
 }
 
-pub(super) struct EncodedCMSampleBuffer(CFRetained<CMSampleBuffer>);
-
-impl Deref for EncodedCMSampleBuffer {
-    type Target = CMSampleBuffer;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-// SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
-unsafe impl Send for EncodedCMSampleBuffer {}
-
 unsafe extern "C-unwind" fn on_encoded(
-    encoder_out_ptr: *mut c_void,
+    to_writer_ptr: *mut c_void,
     _frame_refcon: *mut c_void,
     status: i32, // OSStatus is an alias for i32
     _flags: VTEncodeInfoFlags,
@@ -158,9 +146,8 @@ unsafe extern "C-unwind" fn on_encoded(
         "expected 1 media sample in CMSampleBuffer, found {num_samples}"
     );
 
-    let encoded_frame_sender: &Sender<EncodedCMSampleBuffer> =
-        unsafe { &*(encoder_out_ptr.cast()) };
-    encoded_frame_sender
+    let to_writer: &Sender<EncodedCMSampleBuffer> = unsafe { &*(to_writer_ptr.cast()) };
+    to_writer
         .send(EncodedCMSampleBuffer(frame))
         .expect("receiver dropped")
 }
@@ -174,6 +161,6 @@ impl Drop for VideoEncoder {
         unsafe { self.session.complete_frames(kCMTimeInvalid) };
         unsafe { self.session.invalidate() };
         // SAFETY: pointer is only freed here
-        drop(unsafe { Box::from_raw(self.encoder_out_ptr) });
+        drop(unsafe { Box::from_raw(self.to_writer) });
     }
 }
