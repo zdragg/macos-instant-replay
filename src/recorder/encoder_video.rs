@@ -1,7 +1,6 @@
 use std::{
     cell::Cell,
     ffi::c_void,
-    ops::Deref,
     ptr::NonNull,
     sync::mpsc::{Receiver, Sender},
 };
