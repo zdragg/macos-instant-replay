@@ -24,6 +24,8 @@ pub struct Recorder {
 impl Recorder {
     /// Start recording. Blocks until the user finishes selection.
     ///
+    /// `length_limit` is how long the footage kept in the recorder should be, in seconds.
+    ///
     /// Returns `None` if the user cancels the window selection prompt.
     pub fn start(length_limit: usize) -> Option<Self> {
         let content_filter = picker::pick()?;
@@ -52,7 +54,7 @@ impl Recorder {
     /// be less than 1 second long.
     ///
     /// Video length should satisfy `length_limit` < video < `length_limit + 1`.
-    pub fn get(&self) -> impl Iterator<Item = impl AsRef<[u8]>> {
+    pub fn get(&self) -> impl Iterator<Item = impl AsRef<[u8]> + Deref<Target = [u8]>> {
         let bytes = self.writer_output.get();
         offset::rebase_timestamps(bytes)
     }

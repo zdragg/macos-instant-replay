@@ -1,4 +1,4 @@
-use std::range::Range;
+use std::{ops::Deref, range::Range};
 
 use shiguredo_mp4::{BoxHeader, Decode, Encode, boxes::MoofBox};
 
@@ -16,6 +16,13 @@ enum Mp4Box {
 
 impl AsRef<[u8]> for Mp4Box {
     fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl Deref for Mp4Box {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
         match self {
             Mp4Box::PatchedMoof { bytes } => bytes,
             Mp4Box::Other { data, range } => &data.as_ref()[*range],
@@ -23,7 +30,9 @@ impl AsRef<[u8]> for Mp4Box {
     }
 }
 
-pub(super) fn rebase_timestamps(fmp4: Vec<SegmentData>) -> impl Iterator<Item = impl AsRef<[u8]>> {
+pub(super) fn rebase_timestamps(
+    fmp4: Vec<SegmentData>,
+) -> impl Iterator<Item = impl AsRef<[u8]> + Deref<Target = [u8]>> {
     let mut first_dts = None;
     fmp4.into_iter()
         .flat_map(get_boxes)
