@@ -17,7 +17,10 @@ use objc2_av_foundation::{
     AVAssetSegmentReport, AVAssetSegmentType, AVAssetWriter, AVAssetWriterDelegate,
     AVAssetWriterInput, AVFileTypeMPEG4, AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeAudio,
     AVMediaTypeVideo, AVVideoAllowFrameReorderingKey, AVVideoCodecKey, AVVideoCodecTypeHEVC,
-    AVVideoCompressionPropertiesKey, AVVideoHeightKey, AVVideoWidthKey,
+    AVVideoColorPrimaries_ITU_R_709_2, AVVideoColorPrimariesKey, AVVideoColorPropertiesKey,
+    AVVideoCompressionPropertiesKey, AVVideoHeightKey, AVVideoTransferFunction_IEC_sRGB,
+    AVVideoTransferFunctionKey, AVVideoWidthKey, AVVideoYCbCrMatrix_ITU_R_709_2,
+    AVVideoYCbCrMatrixKey,
 };
 use objc2_avf_audio::{AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey};
 use objc2_core_audio_types::kAudioFormatMPEG4AAC;
@@ -65,6 +68,7 @@ impl Writer {
                     AVVideoWidthKey.unwrap(),
                     AVVideoHeightKey.unwrap(),
                     AVVideoCompressionPropertiesKey.unwrap(),
+                    AVVideoColorPropertiesKey.unwrap(),
                 ]
             },
             &[
@@ -74,6 +78,23 @@ impl Writer {
                 &NSDictionary::<NSString, AnyObject>::from_slices(
                     &[unsafe { AVVideoAllowFrameReorderingKey }.unwrap()],
                     &[&*NSNumber::new_bool(false)],
+                ),
+                // makes writer use SRGB
+                &NSDictionary::<NSString, AnyObject>::from_slices(
+                    &unsafe {
+                        [
+                            AVVideoColorPrimariesKey.unwrap(),
+                            AVVideoTransferFunctionKey.unwrap(),
+                            AVVideoYCbCrMatrixKey.unwrap(),
+                        ]
+                    },
+                    &unsafe {
+                        [
+                            AVVideoColorPrimaries_ITU_R_709_2.unwrap(),
+                            AVVideoTransferFunction_IEC_sRGB.unwrap(),
+                            AVVideoYCbCrMatrix_ITU_R_709_2.unwrap(),
+                        ]
+                    },
                 ),
             ],
         );

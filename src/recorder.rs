@@ -69,8 +69,8 @@ impl Deref for SendSampleBuffer {
     type Target = CMSampleBuffer;
     fn deref(&self) -> &Self::Target {
         match self {
-            SendSampleBuffer::Audio(buf) => &buf,
-            SendSampleBuffer::Video(buf) => &buf,
+            SendSampleBuffer::Audio(buf) => buf,
+            SendSampleBuffer::Video(buf) => buf,
         }
     }
 }

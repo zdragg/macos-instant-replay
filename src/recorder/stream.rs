@@ -5,6 +5,7 @@ use objc2::{
     AnyThread, DefinedClass, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
 use objc2_core_foundation::Type;
+use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::CMSampleBuffer;
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
@@ -30,6 +31,7 @@ impl Stream {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
             stream_config.setCaptureResolution(SCCaptureResolutionType::Best);
+            stream_config.setColorSpaceName(kCGColorSpaceSRGB);
             stream_config.setWidth(width);
             stream_config.setHeight(height);
             stream_config.setCapturesAudio(true);
