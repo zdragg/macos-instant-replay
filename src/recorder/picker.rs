@@ -38,15 +38,15 @@ pub(super) fn pick() -> Option<Retained<SCContentFilter>> {
     filter.map(|f| f.0)
 }
 
-struct PickedSCContentFilter(Retained<SCContentFilter>);
+struct SendContentFilter(Retained<SCContentFilter>);
 
 // SAFETY: ScreenCaptureKit probably creates a new SCContentFilter on each did_update(),
 // so it probably doesn't hold a reference to a filter that it already provided.
-unsafe impl Send for PickedSCContentFilter {}
+unsafe impl Send for SendContentFilter {}
 
 struct ObserverIVars {
-    tx: Sender<Option<PickedSCContentFilter>>,
-    rx: Receiver<Option<PickedSCContentFilter>>,
+    tx: Sender<Option<SendContentFilter>>,
+    rx: Receiver<Option<SendContentFilter>>,
 }
 
 impl ObserverIVars {
@@ -82,7 +82,7 @@ define_class!(
             // Print filter address. If it returns different addresses on each did_update(),
             // then ScreenCaptureKit makes a new SCContentFilter every time.
             // println!("{:?}", filter as *const _);
-            let filter = Some(PickedSCContentFilter(filter.retain()));
+            let filter = Some(SendContentFilter(filter.retain()));
             self.ivars().tx.send(filter).expect("receiver dropped");
         }
 

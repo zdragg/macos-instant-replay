@@ -12,7 +12,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType,
 };
 
-use crate::recorder::{AudioEncoderCommand, VideoEncoderCommand};
+use crate::recorder::SendSampleBuffer;
 
 pub(super) struct Stream {
     stream: Retained<SCStream>,
@@ -25,8 +25,7 @@ impl Stream {
         content_filter: Retained<SCContentFilter>,
         width: usize,
         height: usize,
-        to_video_encoder: Sender<VideoEncoderCommand>,
-        to_audio_encoder: Sender<AudioEncoderCommand>,
+        to_writer: Sender<SendSampleBuffer>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -47,7 +46,7 @@ impl Stream {
         };
 
         // Add output handler
-        let stream_output_handler = StreamOutputHandler::new(to_video_encoder, to_audio_encoder);
+        let stream_output_handler = StreamOutputHandler::new(to_writer);
         unsafe {
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
@@ -95,8 +94,7 @@ impl Drop for Stream {
 }
 
 struct StreamOutputHandlerIVars {
-    video_out: Sender<VideoEncoderCommand>,
-    audio_out: Sender<AudioEncoderCommand>,
+    buffer_tx: Sender<SendSampleBuffer>,
 }
 
 define_class!(
@@ -112,41 +110,29 @@ define_class!(
             &self,
             stream: &SCStream,
             sample_buffer: &CMSampleBuffer,
-            r#type: SCStreamOutputType,
+            kind: SCStreamOutputType,
         ) {
-            match r#type {
-                SCStreamOutputType::Screen => self
-                    .ivars()
-                    .video_out
-                    .send(VideoEncoderCommand::Encode(sample_buffer.retain()))
-                    .expect("receiver dropped"),
-
-                SCStreamOutputType::Audio => self
-                    .ivars()
-                    .audio_out
-                    .send(AudioEncoderCommand::Encode(sample_buffer.retain()))
-                    .expect("receiver dropped"),
-                _ => {
-                    panic!(
-                        "expected SCStream output type Screen or Audio, found {:?}",
-                        r#type
-                    )
-                }
-            }
+            self.handle_buffer(sample_buffer, kind);
         }
     }
 );
 
 impl StreamOutputHandler {
-    fn new(
-        video_out: Sender<VideoEncoderCommand>,
-        audio_out: Sender<AudioEncoderCommand>,
-    ) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars {
-            video_out,
-            audio_out,
-        });
+    fn new(buffer_tx: Sender<SendSampleBuffer>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { buffer_tx });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn handle_buffer(&self, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {
+        let sample = match kind {
+            SCStreamOutputType::Screen => SendSampleBuffer::Video(buffer.retain()),
+            SCStreamOutputType::Audio => SendSampleBuffer::Audio(buffer.retain()),
+            _ => unreachable!(),
+        };
+        self.ivars()
+            .buffer_tx
+            .send(sample)
+            .expect("receiver dropped");
     }
 }
 

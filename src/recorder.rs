@@ -1,16 +1,11 @@
 //! Pick using Picker, then Stream -> Encoder -> Writer.
 
-mod encoder_audio;
-mod encoder_video;
 mod offset;
 mod picker;
 mod stream;
 mod writer;
 
-use std::{
-    ops::Deref,
-    sync::{Arc, mpsc::Sender},
-};
+use std::{ops::Deref, sync::Arc};
 
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
@@ -24,12 +19,12 @@ use crate::recorder::{stream::Stream, writer::Segments};
 pub struct Recorder {
     _stream: Stream, // kept alive here
     writer_output: Arc<Segments>,
-    to_encoder: Sender<VideoEncoderCommand>, // Send commands to encoder
 }
 
 impl Recorder {
-    /// Start recording. Blocks until the user finishes selection. \
-    /// Returns None if the user cancels the window selection prompt.
+    /// Start recording. Blocks until the user finishes selection.
+    ///
+    /// Returns `None` if the user cancels the window selection prompt.
     pub fn start(length_limit: usize) -> Option<Self> {
         let content_filter = picker::pick()?;
 
@@ -41,59 +36,42 @@ impl Recorder {
             (rect.height * f64::from(point_pixel_scale)).round() as usize,
         );
 
-        let (to_video_encoder, from_video_stream) = std::sync::mpsc::channel();
-        let (to_audio_encoder, from_audio_stream) = std::sync::mpsc::channel();
-        let (to_writer, from_encoder) = std::sync::mpsc::channel();
-        let stream = Stream::start(
-            content_filter,
-            width,
-            height,
-            to_video_encoder.clone(),
-            to_audio_encoder,
-        );
-        encoder_video::spawn(width, height, from_video_stream, to_writer.clone());
-        encoder_audio::spawn(from_audio_stream, to_writer);
-        let writer_output = writer::spawn(from_encoder, length_limit);
+        let (buffer_tx, buffer_rx) = std::sync::mpsc::channel();
+        let stream = Stream::start(content_filter, width, height, buffer_tx);
+        let writer_output = writer::spawn(buffer_rx, width, height, length_limit);
 
         Some(Self {
             _stream: stream,
             writer_output,
-            to_encoder: to_video_encoder,
         })
     }
 
+    /// Returns a lazy iterator over fragmented video bytes.
+    ///
+    /// Blocks until the new segment comes out. The block should
+    /// be less than 1 second long.
+    ///
+    /// Video length should satisfy `length_limit` < video < `length_limit + 1`.
     pub fn get(&self) -> impl Iterator<Item = impl AsRef<[u8]>> {
-        // Force a keyframe ASAP, then a new segment will form
-        self.to_encoder
-            .send(VideoEncoderCommand::ForceKeyframe)
-            .unwrap();
-        // Blocks until a new segment comes out
         let bytes = self.writer_output.get();
         offset::rebase_timestamps(bytes)
     }
 }
 
-enum VideoEncoderCommand {
-    Encode(CFRetained<CMSampleBuffer>),
-    ForceKeyframe,
+enum SendSampleBuffer {
+    Video(CFRetained<CMSampleBuffer>),
+    Audio(CFRetained<CMSampleBuffer>),
 }
 
-enum AudioEncoderCommand {
-    Encode(CFRetained<CMSampleBuffer>),
-}
-
-// SAFETY: The stream probably wouldn't modify the buffer after outputting it
-unsafe impl Send for VideoEncoderCommand {}
-unsafe impl Send for AudioEncoderCommand {}
-
-pub(super) struct EncodedCMSampleBuffer(CFRetained<CMSampleBuffer>);
-
-impl Deref for EncodedCMSampleBuffer {
+impl Deref for SendSampleBuffer {
     type Target = CMSampleBuffer;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        match self {
+            SendSampleBuffer::Audio(buf) => &buf,
+            SendSampleBuffer::Video(buf) => &buf,
+        }
     }
 }
 
 // SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
-unsafe impl Send for EncodedCMSampleBuffer {}
+unsafe impl Send for SendSampleBuffer {}

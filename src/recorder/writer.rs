@@ -9,88 +9,129 @@ use std::{
 };
 
 use objc2::{
-    AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
+    AnyThread, DefinedClass, Message, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
 };
 use objc2_av_foundation::{
     AVAssetSegmentReport, AVAssetSegmentType, AVAssetWriter, AVAssetWriterDelegate,
-    AVAssetWriterInput, AVFileTypeMPEG4, AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeVideo,
+    AVAssetWriterInput, AVFileTypeMPEG4, AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeAudio,
+    AVMediaTypeVideo, AVVideoAllowFrameReorderingKey, AVVideoCodecKey, AVVideoCodecTypeHEVC,
+    AVVideoCompressionPropertiesKey, AVVideoHeightKey, AVVideoWidthKey,
 };
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
-use objc2_core_media::{
-    CMSampleBuffer, CMTime, CMTimeFlags, kCMSampleAttachmentKey_IsDependedOnByOthers,
-    kCMSampleAttachmentKey_NotSync, kCMTimeIndefinite, kCMTimeZero,
-};
-use objc2_foundation::{NSData, NSObject, NSObjectProtocol};
+use objc2_avf_audio::{AVFormatIDKey, AVNumberOfChannelsKey, AVSampleRateKey};
+use objc2_core_audio_types::kAudioFormatMPEG4AAC;
+use objc2_core_media::{CMTime, CMTimeFlags, kCMTimeZero};
+use objc2_foundation::{NSData, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
 use objc2_uniform_type_identifiers::UTType;
 
-use crate::recorder::EncodedCMSampleBuffer;
+use crate::recorder::SendSampleBuffer;
 
 /// Starts the writer thread. The thread will block on the input and output frames
 /// to the returned `Arc<Segments>`.
 pub(super) fn spawn(
-    to_writer: Receiver<EncodedCMSampleBuffer>,
+    buffer_rx: Receiver<SendSampleBuffer>,
+    width: usize,
+    height: usize,
     length_limit: usize,
 ) -> Arc<Segments> {
-    let segments_output = Arc::new(Segments::new(length_limit));
-    spawn_thread(to_writer, segments_output.clone());
-    segments_output
-}
-
-fn spawn_thread(to_writer: Receiver<EncodedCMSampleBuffer>, segments: Arc<Segments>) {
+    let output = Arc::new(Segments::new(length_limit));
+    let output2 = output.clone();
     std::thread::spawn(move || {
-        let writer = Writer::new(segments);
-        while let Ok(frame) = to_writer.recv() {
-            writer.feed(&frame);
+        let writer = Writer::new(width, height, output2);
+        while let Ok(buffer) = buffer_rx.recv() {
+            writer.feed(buffer);
         }
         // exit after sender drops
     });
+    output
 }
 
 struct Writer {
-    first_frame_init: OnceCell<FirstFrameInit>,
-    writer_out: Retained<WriterOutput>,
-}
-
-/// Content initialized on the first frame
-struct FirstFrameInit {
-    writer: Retained<AVAssetWriter>,
-    writer_in: Retained<AVAssetWriterInput>,
+    writer: OnceCell<Retained<AVAssetWriter>>,
+    video_input: Retained<AVAssetWriterInput>,
+    audio_input: Retained<AVAssetWriterInput>,
+    writer_output: Retained<WriterOutput>,
 }
 
 impl Writer {
-    fn new(segments: Arc<Segments>) -> Self {
-        let writer_out = WriterOutput::new(segments);
+    fn new(width: usize, height: usize, segments: Arc<Segments>) -> Self {
+        let writer_output = WriterOutput::new(segments);
+
+        let video_settings = NSDictionary::<NSString, AnyObject>::from_slices(
+            &unsafe {
+                [
+                    AVVideoCodecKey.unwrap(),
+                    AVVideoWidthKey.unwrap(),
+                    AVVideoHeightKey.unwrap(),
+                    AVVideoCompressionPropertiesKey.unwrap(),
+                ]
+            },
+            &[
+                unsafe { AVVideoCodecTypeHEVC }.unwrap(),
+                &NSNumber::new_usize(width),
+                &NSNumber::new_usize(height),
+                &NSDictionary::<NSString, AnyObject>::from_slices(
+                    &[unsafe { AVVideoAllowFrameReorderingKey }.unwrap()],
+                    &[&*NSNumber::new_bool(false)],
+                ),
+            ],
+        );
+        let video_input = unsafe {
+            AVAssetWriterInput::initWithMediaType_outputSettings(
+                AVAssetWriterInput::alloc(),
+                AVMediaTypeVideo.unwrap(),
+                Some(&video_settings),
+            )
+        };
+        let audio_settings = NSDictionary::<NSString, AnyObject>::from_slices(
+            &unsafe {
+                [
+                    AVFormatIDKey.unwrap(),
+                    AVSampleRateKey.unwrap(),
+                    AVNumberOfChannelsKey.unwrap(),
+                ]
+            },
+            &[
+                &NSNumber::new_u32(kAudioFormatMPEG4AAC),
+                &NSNumber::new_u32(48000), // SCStream default 48kHZ
+                &NSNumber::new_u32(2),     // SCStream default 2 channels
+            ],
+        );
+        let audio_input = unsafe {
+            AVAssetWriterInput::initWithMediaType_outputSettings(
+                AVAssetWriterInput::alloc(),
+                AVMediaTypeAudio.unwrap(),
+                Some(&audio_settings),
+            )
+        };
+        unsafe {
+            video_input.setExpectsMediaDataInRealTime(true);
+            audio_input.setExpectsMediaDataInRealTime(true);
+        }
+
         Self {
-            first_frame_init: OnceCell::new(),
-            writer_out,
+            writer: OnceCell::new(),
+            video_input,
+            audio_input,
+            writer_output,
         }
     }
 
-    /// Feed a frame.
-    fn feed(&self, frame: &CMSampleBuffer) {
-        // runs initialization code on the first frame only
-        let FirstFrameInit { writer, writer_in } = self
-            .first_frame_init
-            .get_or_init(|| self.first_frame_init(frame));
+    fn feed(&self, buffer: SendSampleBuffer) {
+        let writer = self
+            .writer
+            .get_or_init(|| self.init_writer(unsafe { buffer.presentation_time_stamp() }));
 
-        if is_keyframe(frame) {
-            // Make everything before the keyframe one segment
-            unsafe { writer.flushSegment() };
+        let (buffer, input) = match buffer {
+            SendSampleBuffer::Video(buffer) => (buffer, &self.video_input),
+            SendSampleBuffer::Audio(buffer) => (buffer, &self.audio_input),
+        };
+        if unsafe { !input.isReadyForMoreMediaData() } {
+            return;
         }
 
-        if is_depended_on(frame) {
-            // Cannot drop if depended on, so wait
-            while unsafe { !writer_in.isReadyForMoreMediaData() } {
-                std::hint::spin_loop();
-            }
-        } else {
-            // Not depended on, safe to drop
-            if unsafe { !writer_in.isReadyForMoreMediaData() } {
-                return;
-            }
-        }
-
-        let append_succeeded = unsafe { writer_in.appendSampleBuffer(frame) };
+        let append_succeeded = unsafe { input.appendSampleBuffer(&buffer) };
         if !append_succeeded {
             panic!(
                 "appending sample buffer to writer failed, writer status: {:?}, error: {:?}",
@@ -100,103 +141,41 @@ impl Writer {
         }
     }
 
-    /// Initializes, should only run ONCE per writer
-    fn first_frame_init(&self, buffer: &CMSampleBuffer) -> FirstFrameInit {
-        let format_description = unsafe { buffer.format_description() }
-            .expect("sample buffer should have a format description");
-        // Create video input. Frames are piped into this variable!
-        // SAFETY: output_settings is None.
-        let writer_in = unsafe {
-            AVAssetWriterInput::initWithMediaType_outputSettings_sourceFormatHint(
-                AVAssetWriterInput::alloc(),
-                AVMediaTypeVideo.expect("AVMediaType Video should be available"),
-                None,
-                Some(&format_description),
-            )
-        };
-        unsafe {
-            writer_in.setExpectsMediaDataInRealTime(true);
-        }
-
-        // Create the writer with the video input attached. The writer writes frames
-        // received from the video input into the output.
+    fn init_writer(&self, first_pts: CMTime) -> Retained<AVAssetWriter> {
         let writer = unsafe {
             AVAssetWriter::initWithContentType(
                 AVAssetWriter::alloc(),
-                &UTType::typeWithIdentifier(
-                    AVFileTypeMPEG4.expect("AVFileType MPEG4 should be avaiable"),
-                )
-                .expect("system should know the mpeg-4 identifier"),
+                &UTType::typeWithIdentifier(AVFileTypeMPEG4.unwrap()).unwrap(),
             )
         };
         unsafe {
-            writer.addInput(&writer_in);
-            writer.setOutputFileTypeProfile(Some(
-                AVFileTypeProfileMPEG4AppleHLS
-                    .expect("AVFileTypeProfile MPEG4AppleHLS should be available"),
-            ));
-            writer.setPreferredOutputSegmentInterval(kCMTimeIndefinite);
-            writer.setDelegate(Some(ProtocolObject::from_ref(&*self.writer_out)));
+            writer.addInput(&self.video_input);
+            writer.addInput(&self.audio_input);
+            writer.setPreferredOutputSegmentInterval(CMTime {
+                value: 1,
+                timescale: 1,
+                flags: CMTimeFlags::Valid,
+                epoch: 0,
+            });
+            writer.setInitialSegmentStartTime(first_pts);
+            writer.setOutputFileTypeProfile(Some(AVFileTypeProfileMPEG4AppleHLS.unwrap()));
+            writer.setDelegate(Some(ProtocolObject::from_ref(&*self.writer_output)));
         };
 
         // Start writing!
         if unsafe { !writer.startWriting() } {
             // Start failed.
-            panic!(
-                "writer failed to start writing, writer status: {:?}, error: {:?}",
-                unsafe { writer.status() },
-                unsafe { writer.error() }
-            )
+            panic!("writer failed to start writing, error: {:?}", unsafe {
+                writer.error().unwrap().description()
+            })
         }
         unsafe {
             // The CMTime sent as argument doesn't seem to do anything
             writer.startSessionAtSourceTime(kCMTimeZero);
         };
 
-        FirstFrameInit { writer, writer_in }
+        writer
     }
-}
-
-// <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_notsync>
-fn is_keyframe(buffer: &CMSampleBuffer) -> bool {
-    let dict = get_attachment(buffer);
-    match dict.get(unsafe { kCMSampleAttachmentKey_NotSync }) {
-        Some(not_keyframe) => {
-            let not_keyframe = CFRetained::downcast::<CFBoolean>(not_keyframe)
-                .expect("The key kCMSampleAttachmentKey_NotSync should be mapped to a CFBoolean")
-                .value();
-            !not_keyframe
-        }
-        // No NotSync -> yes keyframe
-        None => true,
-    }
-}
-
-// <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_isdependedonbyothers>
-fn is_depended_on(buffer: &CMSampleBuffer) -> bool {
-    let dict = get_attachment(buffer);
-    match dict.get(unsafe { kCMSampleAttachmentKey_IsDependedOnByOthers }) {
-        Some(is_depended_on) => CFRetained::downcast::<CFBoolean>(is_depended_on)
-            .expect("The key kCMSampleAttachmentKey_IsDependedOnByOthers should be mapped to a CFBoolean")
-            .value(),
-        None => true,
-    }
-}
-
-fn get_attachment(buffer: &CMSampleBuffer) -> CFRetained<CFDictionary<CFString, CFType>> {
-    let Some(attachments) = (unsafe { buffer.sample_attachments_array(false) }) else {
-        panic!("The CMSampleBuffer should have attachments")
-    };
-
-    // SAFETY: All sample keys are CFStrings. <https://developer.apple.com/documentation/coremedia/sample-attachment-keys>
-    let attachments = unsafe { attachments.cast_unchecked::<CFDictionary<CFString, CFType>>() };
-
-    // The buffer is guaranteed to have one and only one sample
-    // (from the check on the sender side of the channel)
-    // which means that there should be one and only one attachment.
-    attachments
-        .get(0)
-        .expect("The CMSampleBuffer should have an attachment")
 }
 
 #[derive(Clone)]
@@ -343,8 +322,7 @@ fn find_latest_pts(report: Option<&AVAssetSegmentReport>) -> CMTime {
             .trackReports()
     };
 
-    let media_type_video =
-        unsafe { AVMediaTypeVideo.expect("AVMediaTypeVideo should be available") };
+    let media_type_video = unsafe { AVMediaTypeVideo.unwrap() };
 
     for report in reports {
         let media_type = unsafe { &*report.mediaType() };
