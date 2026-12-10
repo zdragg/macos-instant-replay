@@ -85,8 +85,8 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         let block = RcBlock::new(|error: *mut NSError| {
-            if let Some(err) = unsafe { error.as_ref() } {
-                panic!("failed to stop stream: {}", err);
+            if let Some(_err) = unsafe { error.as_ref() } {
+                // TODO: do something else instead of crash
             }
         });
         unsafe {
