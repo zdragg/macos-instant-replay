@@ -24,7 +24,7 @@ pub struct RawRecording {
 }
 
 impl RawRecording {
-    // muxes raw frames into fMP4 bytes, returns empty if either no audio or no video frame or both
+    /// muxes raw frames into fMP4 bytes, returns empty if either no audio or no video frame or both
     pub fn mux(self) -> Vec<impl Deref<Target = [u8]>> {
         // writer state is autoreleased, but doesn't drop automatically in Rust,
         // leaks if the pool doesn't autorelease pop

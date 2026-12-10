@@ -19,6 +19,7 @@ pub(super) struct Stream {
     stream: Retained<SCStream>,
     _stream_output_handler: Retained<StreamOutputHandler>,
     _stream_delegate: Retained<StreamDelegate>,
+    error_storage: Arc<OnceLock<Retained<NSError>>>,
 }
 
 impl Stream {
@@ -27,7 +28,7 @@ impl Stream {
         width: usize,
         height: usize,
         raw_tx: Sender<SendSampleBuffer>,
-        error: Arc<OnceLock<Retained<NSError>>>,
+        error_storage: Arc<OnceLock<Retained<NSError>>>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -38,7 +39,7 @@ impl Stream {
             stream_config.setCapturesAudio(true);
         };
 
-        let stream_delegate = StreamDelegate::new(error);
+        let stream_delegate = StreamDelegate::new(error_storage.clone());
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
@@ -68,9 +69,12 @@ impl Stream {
         }
 
         // Start stream
-        let block = RcBlock::new(|error: *mut NSError| {
-            if let Some(err) = unsafe { error.as_ref() } {
-                panic!("failed to start stream: {}", err);
+        let block = RcBlock::new({
+            let error_storage = error_storage.clone();
+            move |error: *mut NSError| {
+                if let Some(err) = unsafe { error.as_ref() } {
+                    let _ = error_storage.set(Message::retain(err));
+                }
             }
         });
         unsafe { stream.startCaptureWithCompletionHandler(Some(&block)) };
@@ -79,15 +83,19 @@ impl Stream {
             stream,
             _stream_output_handler: stream_output_handler,
             _stream_delegate: stream_delegate,
+            error_storage,
         }
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        let block = RcBlock::new(|error: *mut NSError| {
-            if let Some(_err) = unsafe { error.as_ref() } {
-                // TODO: do something else instead of crash
+        let block = RcBlock::new({
+            let error_storage = self.error_storage.clone();
+            move |error: *mut NSError| {
+                if let Some(err) = unsafe { error.as_ref() } {
+                    let _ = error_storage.set(Message::retain(err));
+                }
             }
         });
         unsafe {
@@ -143,7 +151,7 @@ impl StreamOutputHandler {
 }
 
 struct StreamDelegateIVars {
-    error: Arc<OnceLock<Retained<NSError>>>,
+    error_storage: Arc<OnceLock<Retained<NSError>>>,
 }
 
 define_class!(
@@ -162,13 +170,13 @@ define_class!(
 );
 
 impl StreamDelegate {
-    fn new(error: Arc<OnceLock<Retained<NSError>>>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(StreamDelegateIVars { error });
+    fn new(error_storage: Arc<OnceLock<Retained<NSError>>>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamDelegateIVars { error_storage });
         unsafe { msg_send![super(this), init] }
     }
 
     fn handle_stop(&self, error: &NSError) {
         // if error already set then don't care about the other errors
-        let _ = self.ivars().error.set(Message::retain(error));
+        let _ = self.ivars().error_storage.set(Message::retain(error));
     }
 }
