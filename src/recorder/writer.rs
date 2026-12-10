@@ -24,7 +24,7 @@ pub struct RawRecording {
 }
 
 impl RawRecording {
-    // muxes raw frames into fMP4 bytes
+    // muxes raw frames into fMP4 bytes, returns empty if either no audio or no video frame or both
     pub fn mux(self) -> Vec<impl Deref<Target = [u8]>> {
         // writer state is autoreleased, but doesn't drop automatically in Rust,
         // leaks if the pool doesn't autorelease pop
@@ -42,15 +42,16 @@ impl RawRecording {
         let segments = Arc::new(Segments::new());
         let writer_output = WriterOutput::new(segments.clone());
 
-        let video_input = video_input(&self.buffers);
-        let audio_input = audio_input(&self.buffers);
+        // ensures at least one video and one audio buffer exists
+        let Some(video_input) = video_input(&self.buffers) else {
+            return vec![];
+        };
+        let Some(audio_input) = audio_input(&self.buffers) else {
+            return vec![];
+        };
         unsafe {
-            if let Some(video_input) = video_input.as_ref() {
-                writer.addInput(&video_input);
-            }
-            if let Some(audio_input) = audio_input.as_ref() {
-                writer.addInput(&audio_input);
-            }
+            writer.addInput(&video_input);
+            writer.addInput(&audio_input);
             writer.setOutputFileTypeProfile(Some(AVFileTypeProfileMPEG4AppleHLS.unwrap()));
             writer.setPreferredOutputSegmentInterval(kCMTimeIndefinite);
             writer.setDelegate(Some(ProtocolObject::from_ref(&*writer_output)));
@@ -82,8 +83,8 @@ impl RawRecording {
 
         for buffer in buffers_with_rebased_timestamp {
             let input = match buffer.kind {
-                SampleBufferKind::Audio => audio_input.as_ref().unwrap(),
-                SampleBufferKind::Video => video_input.as_ref().unwrap(),
+                SampleBufferKind::Audio => &audio_input,
+                SampleBufferKind::Video => &video_input,
             };
             while unsafe { !input.isReadyForMoreMediaData() } {
                 std::hint::spin_loop();

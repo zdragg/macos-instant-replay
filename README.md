@@ -23,7 +23,7 @@ let recorder = filter.start_recording(5.0);
 thread::sleep(Duration::from_secs(5));
 
 // returns the last 5 seconds as an HEVC MPEG-4 video
-let raw = recorder.get().unwrap();
+let raw = recorder.get();
 let mut file = File::create("replay.mp4").unwrap();
 for segment in raw.mux() {
     file.write_all(&segment).unwrap();

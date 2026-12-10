@@ -479,16 +479,13 @@ impl BufferQueue {
         self.buffers.push_back((latest_pts, is_keyframe, buffer));
     }
 
-    pub(super) fn get(&self) -> Option<RawRecording> {
-        if self.buffers.is_empty() {
-            return None;
-        }
+    pub(super) fn get(&self) -> RawRecording {
         let buffers: Vec<_> = self
             .buffers
             .iter()
             .map(|(_, _, buf)| buf.to_owned())
             .collect();
-        Some(RawRecording { buffers })
+        RawRecording { buffers }
     }
 }
 

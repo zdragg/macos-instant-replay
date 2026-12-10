@@ -57,8 +57,7 @@ impl Recorder {
         }
     }
 
-    /// Returns `None` if nothing has been captured yet
-    pub fn get(&self) -> Option<RawRecording> {
+    pub fn get(&self) -> RawRecording {
         self.queue.lock().unwrap().get()
     }
 }
