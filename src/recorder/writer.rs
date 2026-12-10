@@ -107,7 +107,6 @@ impl RawRecording {
         };
         done_rx.recv().unwrap();
         segments.get()
-        // offset::rebase_timestamps(segments.get())
     }
 }
 

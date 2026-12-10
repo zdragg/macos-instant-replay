@@ -1,8 +1,8 @@
-use std::sync::mpsc::Sender;
+use std::sync::{Arc, OnceLock, mpsc::Sender};
 
 use block2::RcBlock;
 use objc2::{
-    AnyThread, DefinedClass, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
+    AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
 use objc2_core_foundation::Type;
 use objc2_core_graphics::kCGColorSpaceSRGB;
@@ -27,6 +27,7 @@ impl Stream {
         width: usize,
         height: usize,
         raw_tx: Sender<SendSampleBuffer>,
+        error: Arc<OnceLock<Retained<NSError>>>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -37,7 +38,7 @@ impl Stream {
             stream_config.setCapturesAudio(true);
         };
 
-        let stream_delegate = StreamDelegate::new();
+        let stream_delegate = StreamDelegate::new(error);
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
@@ -134,15 +135,20 @@ impl StreamOutputHandler {
         self.ivars()
             .raw_tx
             .send(SendSampleBuffer {
-                data: buffer.retain(),
+                data: Type::retain(buffer),
                 kind,
             })
             .expect("receiver dropped");
     }
 }
 
+struct StreamDelegateIVars {
+    error: Arc<OnceLock<Retained<NSError>>>,
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
+    #[ivars = StreamDelegateIVars]
     struct StreamDelegate;
 
     unsafe impl NSObjectProtocol for StreamDelegate {}
@@ -150,14 +156,19 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamDelegate {
         #[unsafe(method(stream:didStopWithError:))]
         fn did_stop(&self, stream: &SCStream, error: &NSError) {
-            panic!("stream stopped with error: {:?}", error);
+            self.handle_stop(error);
         }
     }
 );
 
 impl StreamDelegate {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(());
+    fn new(error: Arc<OnceLock<Retained<NSError>>>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamDelegateIVars { error });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn handle_stop(&self, error: &NSError) {
+        // if error already set then don't care about the other errors
+        let _ = self.ivars().error.set(Message::retain(error));
     }
 }

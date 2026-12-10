@@ -1,3 +1,3 @@
 mod recorder;
 
-pub use recorder::{ContentFilter, Recorder, pick, writer::RawRecording};
+pub use recorder::{ContentFilter, Recorder, RecorderError, pick, writer::RawRecording};

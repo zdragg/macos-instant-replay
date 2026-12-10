@@ -24,6 +24,7 @@ impl Deref for SendSampleBuffer {
 
 // SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
 unsafe impl Send for SendSampleBuffer {}
+unsafe impl Sync for SendSampleBuffer {}
 
 // <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_notsync>
 pub(super) fn is_keyframe(buffer: &CMSampleBuffer) -> bool {

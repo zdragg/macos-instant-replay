@@ -13,20 +13,50 @@ cargo add macos-instant-replay
 ## Usage
 
 ```rust
-use std::{fs::File, io::Write, thread, time::Duration};
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    thread,
+    time::Duration,
+};
 
-// shows the system picker, returns None if the user cancels
-let filter = macos_instant_replay::pick().unwrap();
+use macos_instant_replay::{RawRecording, RecorderError};
 
-// keeps the last 5 seconds of video and audio
-let recorder = filter.start_recording(5.0);
-thread::sleep(Duration::from_secs(5));
+fn main() {
+    // shows the system picker, returns None if the user cancels
+    let filter = macos_instant_replay::pick().expect("user shouldn't cancel prompt");
 
-// returns the last 5 seconds as an HEVC MPEG-4 video
-let raw = recorder.get();
-let mut file = File::create("replay.mp4").unwrap();
-for segment in raw.mux() {
-    file.write_all(&segment).unwrap();
+    // keeps the last 3 seconds of video and audio
+    let recorder = filter.start_recording(3.0);
+
+    for i in 0..5 {
+        thread::sleep(Duration::from_secs(2));
+        // returns the last 3 seconds as a unmuxed raw HEVC MPEG-4 video frames
+        write_to(format!("output{}.mp4", i), recorder.get());
+    }
+}
+
+fn write_to(path: impl AsRef<Path>, recording: Result<RawRecording, RecorderError>) {
+    // explicitly handle error
+    let recording = match recording {
+        Ok(recording) => recording,
+        Err(e) => {
+            println!("recorder broke: {}", e.reason());
+            // the last 3 seconds of video still available after error
+            e.into_inner()
+        }
+    };
+
+    // mux the raw frames into fragmented HEVC MPEG-4 video
+    let bytes = recording.mux();
+
+    let file = File::create(path.as_ref()).unwrap();
+    let mut buf_writer = BufWriter::new(file);
+
+    for byte_segment in bytes {
+        buf_writer.write_all(&byte_segment).unwrap()
+    }
 }
 ```
 

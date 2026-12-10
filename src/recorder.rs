@@ -4,9 +4,10 @@ mod picker;
 mod stream;
 pub(super) mod writer;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use objc2::rc::Retained;
+use objc2_foundation::NSError;
 use objc2_screen_capture_kit::SCContentFilter;
 
 use crate::recorder::{encoder::BufferQueue, stream::Stream, writer::RawRecording};
@@ -23,13 +24,25 @@ impl ContentFilter {
     }
 }
 
-/// A recorder.
-///
-/// [`Recorder::start()`] starts the recorder and returns a handle. \
-/// [`Recorder::get()`] returns an iterator of bytes that can be combined into a HEVC MPEG-4 video.
+/// A recorder handle.
 pub struct Recorder {
     _stream: Stream, // kept alive here
     queue: Arc<Mutex<BufferQueue>>,
+    error: Arc<OnceLock<Retained<NSError>>>,
+}
+
+pub struct RecorderError {
+    recording: RawRecording,
+    reason: Retained<NSError>,
+}
+
+impl RecorderError {
+    pub fn into_inner(self) -> RawRecording {
+        self.recording
+    }
+    pub fn reason(&self) -> impl std::error::Error {
+        &self.reason
+    }
 }
 
 impl Recorder {
@@ -47,17 +60,26 @@ impl Recorder {
             (rect.height * f64::from(point_pixel_scale)).round() as usize,
         );
 
+        let error = Arc::new(OnceLock::new());
         let (raw_tx, raw_rx) = std::sync::mpsc::channel();
-        let stream = Stream::start(content_filter, width, height, raw_tx);
+        let stream = Stream::start(content_filter, width, height, raw_tx, error.clone());
         let queue = encoder::spawn(width, height, buffer_duration, raw_rx);
 
         Self {
             _stream: stream,
             queue,
+            error,
         }
     }
 
-    pub fn get(&self) -> RawRecording {
-        self.queue.lock().unwrap().get()
+    pub fn get(&self) -> Result<RawRecording, RecorderError> {
+        let recording = self.queue.lock().unwrap().get();
+        match self.error.get() {
+            None => Ok(recording),
+            Some(err_reason) => Err(RecorderError {
+                recording,
+                reason: err_reason.clone(),
+            }),
+        }
     }
 }
