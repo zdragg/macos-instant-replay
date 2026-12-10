@@ -23,7 +23,14 @@ pub struct RawRecording {
 }
 
 impl RawRecording {
+    // muxes raw frames into fMP4 bytes
     pub fn mux(self) -> Vec<impl Deref<Target = [u8]>> {
+        // writer state is autoreleased, but doesn't drop automatically in Rust,
+        // leaks if the pool doesn't autorelease pop
+        objc2::rc::autoreleasepool(|_| self.mux_in_autoreleasepool())
+    }
+
+    fn mux_in_autoreleasepool(self) -> Vec<impl Deref<Target = [u8]>> {
         let writer = unsafe {
             AVAssetWriter::initWithContentType(
                 AVAssetWriter::alloc(),
