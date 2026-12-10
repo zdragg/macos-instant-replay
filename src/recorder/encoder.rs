@@ -13,7 +13,7 @@ use objc2_avf_audio::{
     AVAudioConverterOutputStatus, AVAudioFormat, AVAudioPCMBuffer, AVFormatIDKey,
 };
 use objc2_core_audio_types::kAudioFormatMPEG4AAC;
-use objc2_core_foundation::{CFBoolean, CFNumber, CFRetained, Type};
+use objc2_core_foundation::{CFBoolean, CFNumber, CFRetained};
 use objc2_core_media::{
     CMAudioFormatDescription, CMAudioFormatDescriptionCreate,
     CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMSampleBuffer, CMTime,
@@ -262,10 +262,10 @@ impl AudioEncoder {
             )
         };
         assert_eq!(0, status);
-        let block_buffer = unsafe { &*block_buffer_ptr };
+        let block_buffer = unsafe { CFRetained::from_raw(NonNull::new(block_buffer_ptr).unwrap()) };
 
         let status = unsafe {
-            CMBlockBuffer::replace_data_bytes(output_buffer.data(), block_buffer, 0, byte_length)
+            CMBlockBuffer::replace_data_bytes(output_buffer.data(), &block_buffer, 0, byte_length)
         };
         assert_eq!(0, status);
 
@@ -281,7 +281,7 @@ impl AudioEncoder {
         let status = unsafe {
             CMAudioSampleBufferCreateReadyWithPacketDescriptions(
                 None,
-                block_buffer,
+                &block_buffer,
                 output_format_description,
                 output_buffer.packetCount() as isize,
                 next,
@@ -427,7 +427,8 @@ impl FirstSampleInit {
             )
         };
         assert_eq!(status, 0);
-        unsafe { &*format_description_ptr }.retain()
+
+        unsafe { CFRetained::from_raw(NonNull::new(format_description_ptr.cast_mut()).unwrap()) }
     }
 
     fn pts_counter(buffer: &CMSampleBuffer, converter: &AVAudioConverter) -> i64 {
