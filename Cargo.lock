@@ -35,6 +35,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "macos-instant-replay"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-foundation",
+ "objc2-screen-capture-kit",
+ "objc2-uniform-type-identifiers",
+ "objc2-video-toolbox",
+ "shiguredo_mp4",
+]
+
+[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -304,25 +323,6 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",
-]
-
-[[package]]
-name = "rem-capture"
-version = "0.1.0"
-dependencies = [
- "block2",
- "objc2",
- "objc2-av-foundation",
- "objc2-avf-audio",
- "objc2-core-audio-types",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-media",
- "objc2-foundation",
- "objc2-screen-capture-kit",
- "objc2-uniform-type-identifiers",
- "objc2-video-toolbox",
- "shiguredo_mp4",
 ]
 
 [[package]]

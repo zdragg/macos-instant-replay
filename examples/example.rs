@@ -8,7 +8,7 @@ use std::{
 };
 
 fn main() {
-    let filter = rem_capture::pick().expect("user shouldn't cancel prompt");
+    let filter = macos_instant_replay::pick().expect("user shouldn't cancel prompt");
     let recorder = filter.start_recording(2.5f64);
     thread::sleep(Duration::from_millis(2500));
     let raw = recorder.get().unwrap();
