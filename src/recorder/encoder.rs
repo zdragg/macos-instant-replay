@@ -409,7 +409,7 @@ impl FirstSampleInit {
         let magic_cookie = unsafe { converter.magicCookie() }.unwrap();
         let magic_cookie_bytes = unsafe { magic_cookie.as_bytes_unchecked() };
 
-        let mut stream_description = unsafe { av_output_format.streamDescription().read() }.clone();
+        let mut stream_description = unsafe { av_output_format.streamDescription().read() };
         stream_description.mFramesPerPacket = 1024;
         let stream_description_ptr = NonNull::from_ref(&stream_description);
 

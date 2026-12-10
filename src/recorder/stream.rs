@@ -43,7 +43,7 @@ impl Stream {
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
-                &content_filter,
+                content_filter,
                 &stream_config,
                 Some(ProtocolObject::from_ref(&*stream_delegate)),
             )
