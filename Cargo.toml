@@ -2,6 +2,12 @@
 name = "macos-instant-replay"
 version = "0.1.0"
 edition = "2024"
+description = "a library for keeping the last few seconds of a window or display on macOS"
+readme = "README.md"
+repository = "https://github.com/zdragg/macos-instant-replay"
+license = "MPL-2.0"
+keywords = ["macos", "replay", "screen-recording", "screencapturekit"]
+categories = ["multimedia::encoding", "multimedia::video", "os::macos-apis"]
 
 [dependencies]
 block2 = "0.6.2"
