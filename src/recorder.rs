@@ -1,19 +1,12 @@
-//! Pick using Picker, then Stream -> Encoder -> Writer.
-
+mod common;
 mod encoder;
-mod offset;
 mod picker;
 mod stream;
 pub(super) mod writer;
 
-use std::{
-    ops::Deref,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
-use objc2_core_foundation::CFRetained;
-use objc2_core_media::CMSampleBuffer;
 use objc2_screen_capture_kit::SCContentFilter;
 
 use crate::recorder::{encoder::BufferQueue, stream::Stream, writer::RawRecording};
@@ -69,22 +62,3 @@ impl Recorder {
         self.queue.lock().unwrap().get()
     }
 }
-
-#[derive(Clone, Debug)]
-enum SendSampleBuffer {
-    Video(CFRetained<CMSampleBuffer>),
-    Audio(CFRetained<CMSampleBuffer>),
-}
-
-impl Deref for SendSampleBuffer {
-    type Target = CMSampleBuffer;
-    fn deref(&self) -> &Self::Target {
-        match self {
-            SendSampleBuffer::Video(buf) => buf,
-            SendSampleBuffer::Audio(buf) => buf,
-        }
-    }
-}
-
-// SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
-unsafe impl Send for SendSampleBuffer {}

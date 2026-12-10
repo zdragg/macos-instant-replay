@@ -13,14 +13,11 @@ use objc2_avf_audio::{
     AVAudioConverterOutputStatus, AVAudioFormat, AVAudioPCMBuffer, AVFormatIDKey,
 };
 use objc2_core_audio_types::kAudioFormatMPEG4AAC;
-use objc2_core_foundation::{
-    CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, Type,
-};
+use objc2_core_foundation::{CFBoolean, CFNumber, CFRetained, Type};
 use objc2_core_media::{
     CMAudioFormatDescription, CMAudioFormatDescriptionCreate,
     CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMSampleBuffer, CMTime,
-    CMTimeFlags, CMTimeRoundingMethod, kCMSampleAttachmentKey_NotSync, kCMTimeInvalid,
-    kCMVideoCodecType_HEVC,
+    CMTimeFlags, CMTimeRoundingMethod, kCMTimeInvalid, kCMVideoCodecType_HEVC,
 };
 use objc2_foundation::{NSMutableCopying, NSNumber};
 use objc2_video_toolbox::{
@@ -29,7 +26,10 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
 };
 
-use crate::recorder::{SendSampleBuffer, writer::RawRecording};
+use crate::recorder::{
+    common::{SampleBufferKind, SendSampleBuffer, is_keyframe},
+    writer::RawRecording,
+};
 
 pub(super) fn spawn(
     width: usize,
@@ -46,9 +46,9 @@ pub(super) fn spawn(
             let audio_encoder = AudioEncoder::new(queue1);
             let video_encoder = VideoEncoder::new(width, height, queue2);
             while let Ok(buffer) = raw_rx.recv() {
-                match buffer {
-                    SendSampleBuffer::Audio(buffer) => audio_encoder.encode(&buffer),
-                    SendSampleBuffer::Video(buffer) => video_encoder.encode(&buffer),
+                match buffer.kind {
+                    SampleBufferKind::Audio => audio_encoder.encode(&buffer),
+                    SampleBufferKind::Video => video_encoder.encode(&buffer),
                 }
             }
             // exit after sender drops
@@ -69,10 +69,10 @@ impl VideoEncoder {
             _frame_refcon: *mut c_void,
             status: i32, // OSStatus is an alias for i32
             _flags: VTEncodeInfoFlags,
-            frame: *mut CMSampleBuffer,
+            buffer_ptr: *mut CMSampleBuffer,
         ) {
             assert_eq!(status, 0, "frame encoding failed ({status})");
-            let frame = match NonNull::new(frame) {
+            let buffer = match NonNull::new(buffer_ptr) {
                 Some(frame) => unsafe { CFRetained::retain(frame) },
                 None => {
                     // frame was dropped
@@ -80,14 +80,17 @@ impl VideoEncoder {
                 }
             };
 
-            let num_samples = unsafe { frame.num_samples() };
+            let num_samples = unsafe { buffer.num_samples() };
             assert_eq!(
                 num_samples, 1,
                 "expected 1 media sample in CMSampleBuffer, found {num_samples}"
             );
 
             let queue: &Mutex<BufferQueue> = unsafe { &*(queue_ptr.cast()) };
-            queue.lock().unwrap().push(SendSampleBuffer::Video(frame));
+            queue.lock().unwrap().push(SendSampleBuffer {
+                data: buffer,
+                kind: SampleBufferKind::Video,
+            });
         }
 
         let queue_ptr = Arc::into_raw(queue);
@@ -289,10 +292,10 @@ impl AudioEncoder {
         assert_eq!(0, status);
         let sample_buffer =
             unsafe { CFRetained::from_raw(NonNull::new(sample_buffer_ptr).unwrap()) };
-        self.queue
-            .lock()
-            .unwrap()
-            .push(SendSampleBuffer::Audio(sample_buffer));
+        self.queue.lock().unwrap().push(SendSampleBuffer {
+            data: sample_buffer,
+            kind: SampleBufferKind::Audio,
+        });
     }
 }
 
@@ -499,29 +502,5 @@ impl Drop for VideoEncoder {
         unsafe { self.session.invalidate() };
         // SAFETY: pointer is only freed here
         drop(unsafe { Arc::from_raw(self.queue_ptr) });
-    }
-}
-
-// <https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_notsync>
-fn is_keyframe(buffer: &CMSampleBuffer) -> bool {
-    let Some(attachments) = (unsafe { buffer.sample_attachments_array(false) }) else {
-        return false;
-    };
-    // SAFETY: All sample keys are CFStrings. <https://developer.apple.com/documentation/coremedia/sample-attachment-keys>
-    let attachments = unsafe { attachments.cast_unchecked::<CFDictionary<CFString, CFType>>() };
-
-    // The buffer is guaranteed to have one and only one sample
-    // (from the check on the sender side of the channel)
-    // which means that there should be one and only one attachment.
-    let dict = attachments.get(0).unwrap();
-    match dict.get(unsafe { kCMSampleAttachmentKey_NotSync }) {
-        Some(not_keyframe) => {
-            let not_keyframe = CFRetained::downcast::<CFBoolean>(not_keyframe)
-                .expect("The key kCMSampleAttachmentKey_NotSync should be mapped to a CFBoolean")
-                .value();
-            !not_keyframe
-        }
-        // No NotSync -> yes keyframe
-        None => true,
     }
 }

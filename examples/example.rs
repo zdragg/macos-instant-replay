@@ -9,16 +9,16 @@ use std::{
 
 fn main() {
     let filter = macos_instant_replay::pick().expect("user shouldn't cancel prompt");
-    let recorder = filter.start_recording(2.5f64);
-    thread::sleep(Duration::from_millis(2500));
+    let recorder = filter.start_recording(3f64);
+    thread::sleep(Duration::from_secs(2));
     let raw = recorder.get().unwrap();
     write_to("output1.mp4", raw.mux());
 
-    thread::sleep(Duration::from_millis(2500));
+    thread::sleep(Duration::from_secs(2));
     let raw = recorder.get().unwrap();
     write_to("output2.mp4", raw.mux());
 
-    thread::sleep(Duration::from_millis(2500));
+    thread::sleep(Duration::from_secs(2));
     let raw = recorder.get().unwrap();
     write_to("output3.mp4", raw.mux());
 }

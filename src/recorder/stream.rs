@@ -13,7 +13,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutput, SCStreamOutputType,
 };
 
-use crate::recorder::SendSampleBuffer;
+use crate::recorder::common::{SampleBufferKind, SendSampleBuffer};
 
 pub(super) struct Stream {
     stream: Retained<SCStream>,
@@ -126,12 +126,18 @@ impl StreamOutputHandler {
     }
 
     fn handle_buffer(&self, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {
-        let buffer = match kind {
-            SCStreamOutputType::Screen => SendSampleBuffer::Video(buffer.retain()),
-            SCStreamOutputType::Audio => SendSampleBuffer::Audio(buffer.retain()),
+        let kind = match kind {
+            SCStreamOutputType::Screen => SampleBufferKind::Video,
+            SCStreamOutputType::Audio => SampleBufferKind::Audio,
             _ => unreachable!(),
         };
-        self.ivars().raw_tx.send(buffer).expect("receiver dropped");
+        self.ivars()
+            .raw_tx
+            .send(SendSampleBuffer {
+                data: buffer.retain(),
+                kind,
+            })
+            .expect("receiver dropped");
     }
 }
 

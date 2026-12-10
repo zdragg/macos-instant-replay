@@ -50,7 +50,6 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-uniform-type-identifiers",
  "objc2-video-toolbox",
- "shiguredo_mp4",
 ]
 
 [[package]]
@@ -324,9 +323,3 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
 ]
-
-[[package]]
-name = "shiguredo_mp4"
-version = "2026.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82e773aead88d11a806c8b78dbc2577afb3a20fcc80108aafb3724f6dbb9fbe0"

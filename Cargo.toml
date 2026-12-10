@@ -22,7 +22,6 @@ objc2-foundation = "0.3.2"
 objc2-screen-capture-kit = "0.3.2"
 objc2-uniform-type-identifiers = "0.3.2"
 objc2-video-toolbox = "0.3.2"
-shiguredo_mp4 = "2026.5.0"
 
 [profile.dev]
 panic = "abort"
