@@ -1,16 +1,34 @@
 //! Pick using Picker, then Stream -> Encoder -> Writer.
 
+mod encoder;
 mod offset;
 mod picker;
 mod stream;
-mod writer;
+pub(super) mod writer;
 
-use std::{ops::Deref, sync::Arc};
+use std::{
+    ops::Deref,
+    sync::{Arc, Mutex},
+};
 
+use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
+use objc2_screen_capture_kit::SCContentFilter;
 
-use crate::recorder::{stream::Stream, writer::Segments};
+use crate::recorder::{encoder::BufferQueue, stream::Stream, writer::RawRecording};
+
+pub fn pick() -> Option<ContentFilter> {
+    picker::pick().map(ContentFilter)
+}
+
+pub struct ContentFilter(Retained<SCContentFilter>);
+
+impl ContentFilter {
+    pub fn start_recording(&self, buffer_duration: f64) -> Recorder {
+        Recorder::start(&self.0, buffer_duration)
+    }
+}
 
 /// A recorder.
 ///
@@ -18,18 +36,16 @@ use crate::recorder::{stream::Stream, writer::Segments};
 /// [`Recorder::get()`] returns an iterator of bytes that can be combined into a HEVC MPEG-4 video.
 pub struct Recorder {
     _stream: Stream, // kept alive here
-    writer_output: Arc<Segments>,
+    queue: Arc<Mutex<BufferQueue>>,
 }
 
 impl Recorder {
     /// Start recording. Blocks until the user finishes selection.
     ///
-    /// `length_limit` is how long the footage kept in the recorder should be, in seconds.
+    /// `buffer_duration` is how long the footage kept in the recorder should be, in seconds.
     ///
     /// Returns `None` if the user cancels the window selection prompt.
-    pub fn start(length_limit: usize) -> Option<Self> {
-        let content_filter = picker::pick()?;
-
+    fn start(content_filter: &SCContentFilter, buffer_duration: f64) -> Self {
         let point_pixel_scale = unsafe { content_filter.pointPixelScale() };
         let rect = unsafe { content_filter.contentRect() }.standardize().size;
         // Width and height of the captured video, in pixels
@@ -38,28 +54,23 @@ impl Recorder {
             (rect.height * f64::from(point_pixel_scale)).round() as usize,
         );
 
-        let (buffer_tx, buffer_rx) = std::sync::mpsc::channel();
-        let stream = Stream::start(content_filter, width, height, buffer_tx);
-        let writer_output = writer::spawn(buffer_rx, width, height, length_limit);
+        let (raw_tx, raw_rx) = std::sync::mpsc::channel();
+        let stream = Stream::start(content_filter, width, height, raw_tx);
+        let queue = encoder::spawn(width, height, buffer_duration, raw_rx);
 
-        Some(Self {
+        Self {
             _stream: stream,
-            writer_output,
-        })
+            queue,
+        }
     }
 
-    /// Returns a lazy iterator over fragmented video bytes.
-    ///
-    /// Blocks until the new segment comes out. The block should
-    /// be less than 1 second long.
-    ///
-    /// Video length should satisfy `length_limit` < video < `length_limit + 1`.
-    pub fn get(&self) -> impl Iterator<Item = impl AsRef<[u8]> + Deref<Target = [u8]>> {
-        let bytes = self.writer_output.get();
-        offset::rebase_timestamps(bytes)
+    /// Returns `None` if nothing has been captured yet
+    pub fn get(&self) -> Option<RawRecording> {
+        self.queue.lock().unwrap().get()
     }
 }
 
+#[derive(Clone, Debug)]
 enum SendSampleBuffer {
     Video(CFRetained<CMSampleBuffer>),
     Audio(CFRetained<CMSampleBuffer>),
@@ -69,8 +80,8 @@ impl Deref for SendSampleBuffer {
     type Target = CMSampleBuffer;
     fn deref(&self) -> &Self::Target {
         match self {
-            SendSampleBuffer::Audio(buf) => buf,
             SendSampleBuffer::Video(buf) => buf,
+            SendSampleBuffer::Audio(buf) => buf,
         }
     }
 }

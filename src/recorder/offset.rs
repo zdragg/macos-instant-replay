@@ -14,12 +14,6 @@ enum Mp4Box {
     },
 }
 
-impl AsRef<[u8]> for Mp4Box {
-    fn as_ref(&self) -> &[u8] {
-        self
-    }
-}
-
 impl Deref for Mp4Box {
     type Target = [u8];
     fn deref(&self) -> &Self::Target {
@@ -30,9 +24,7 @@ impl Deref for Mp4Box {
     }
 }
 
-pub(super) fn rebase_timestamps(
-    fmp4: Vec<SegmentData>,
-) -> impl Iterator<Item = impl AsRef<[u8]> + Deref<Target = [u8]>> {
+pub(super) fn rebase_timestamps(fmp4: Vec<SegmentData>) -> Vec<impl Deref<Target = [u8]>> {
     let mut first_dts = None;
     fmp4.into_iter()
         .flat_map(get_boxes)
@@ -46,6 +38,7 @@ pub(super) fn rebase_timestamps(
                 }
             }
         })
+        .collect()
 }
 
 /// (is_moof, segment, byte_range)

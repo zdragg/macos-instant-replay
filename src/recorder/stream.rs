@@ -23,10 +23,10 @@ pub(super) struct Stream {
 
 impl Stream {
     pub(super) fn start(
-        content_filter: Retained<SCContentFilter>,
+        content_filter: &SCContentFilter,
         width: usize,
         height: usize,
-        to_writer: Sender<SendSampleBuffer>,
+        raw_tx: Sender<SendSampleBuffer>,
     ) -> Self {
         let stream_config = unsafe { SCStreamConfiguration::new() };
         unsafe {
@@ -48,7 +48,7 @@ impl Stream {
         };
 
         // Add output handler
-        let stream_output_handler = StreamOutputHandler::new(to_writer);
+        let stream_output_handler = StreamOutputHandler::new(raw_tx);
         unsafe {
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
@@ -96,7 +96,7 @@ impl Drop for Stream {
 }
 
 struct StreamOutputHandlerIVars {
-    buffer_tx: Sender<SendSampleBuffer>,
+    raw_tx: Sender<SendSampleBuffer>,
 }
 
 define_class!(
@@ -120,21 +120,18 @@ define_class!(
 );
 
 impl StreamOutputHandler {
-    fn new(buffer_tx: Sender<SendSampleBuffer>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { buffer_tx });
+    fn new(raw_tx: Sender<SendSampleBuffer>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { raw_tx });
         unsafe { msg_send![super(this), init] }
     }
 
     fn handle_buffer(&self, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {
-        let sample = match kind {
+        let buffer = match kind {
             SCStreamOutputType::Screen => SendSampleBuffer::Video(buffer.retain()),
             SCStreamOutputType::Audio => SendSampleBuffer::Audio(buffer.retain()),
             _ => unreachable!(),
         };
-        self.ivars()
-            .buffer_tx
-            .send(sample)
-            .expect("receiver dropped");
+        self.ivars().raw_tx.send(buffer).expect("receiver dropped");
     }
 }
 

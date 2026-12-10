@@ -7,24 +7,23 @@ use std::{
     time::Duration,
 };
 
-use rem_capture::Recorder;
-
 fn main() {
-    let recorder = Recorder::start(100).expect("user shouldn't cancel prompt");
-    thread::sleep(Duration::from_secs(3));
-    let bytes = recorder.get();
-    write_to("output1.mp4", bytes);
+    let filter = rem_capture::pick().expect("user shouldn't cancel prompt");
+    let recorder = filter.start_recording(2.5f64);
+    thread::sleep(Duration::from_millis(2500));
+    let raw = recorder.get().unwrap();
+    write_to("output1.mp4", raw.mux());
 
-    thread::sleep(Duration::from_secs(3));
-    let bytes = recorder.get();
-    write_to("output2.mp4", bytes);
+    thread::sleep(Duration::from_millis(2500));
+    let raw = recorder.get().unwrap();
+    write_to("output2.mp4", raw.mux());
 
-    thread::sleep(Duration::from_secs(3));
-    let bytes = recorder.get();
-    write_to("output3.mp4", bytes);
+    thread::sleep(Duration::from_millis(2500));
+    let raw = recorder.get().unwrap();
+    write_to("output3.mp4", raw.mux());
 }
 
-fn write_to(path: impl AsRef<Path>, bytes: impl Iterator<Item = impl Deref<Target = [u8]>>) {
+fn write_to(path: impl AsRef<Path>, bytes: Vec<impl Deref<Target = [u8]>>) {
     let file = File::create(path.as_ref()).unwrap();
     let mut buf_writer = BufWriter::new(file);
 
