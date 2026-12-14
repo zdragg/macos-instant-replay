@@ -21,11 +21,11 @@ use std::{
     time::Duration,
 };
 
-use macos_instant_replay::{RawRecording, RecorderError};
+use macos_instant_replay::{ContentFilter, RawRecording, RecorderError};
 
 fn main() {
     // shows the system picker, returns None if the user cancels
-    let filter = macos_instant_replay::pick().expect("user shouldn't cancel prompt");
+    let filter = ContentFilter::pick().expect("user shouldn't cancel prompt");
 
     // keeps the last 3 seconds of video and audio
     let recorder = filter.start_recording(3.0);

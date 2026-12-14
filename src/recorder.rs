@@ -6,19 +6,26 @@ pub(super) mod writer;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use objc2::rc::Retained;
+use objc2::{Message, rc::Retained};
 use objc2_foundation::NSError;
 use objc2_screen_capture_kit::SCContentFilter;
 
 use crate::recorder::{encoder::BufferQueue, stream::Stream, writer::RawRecording};
 
-pub fn pick() -> Option<ContentFilter> {
-    picker::pick().map(ContentFilter)
-}
-
 pub struct ContentFilter(Retained<SCContentFilter>);
 
 impl ContentFilter {
+    /// use system picker to pick windows
+    pub fn pick() -> Option<Self> {
+        picker::pick().map(ContentFilter)
+    }
+
+    /// create filter from an Apple `SCContentFilter`
+    pub fn from(filter: &SCContentFilter) -> Self {
+        Self(filter.retain())
+    }
+
+    /// begin the recording process
     pub fn start_recording(&self, buffer_duration: f64) -> Recorder {
         Recorder::start(&self.0, buffer_duration)
     }
