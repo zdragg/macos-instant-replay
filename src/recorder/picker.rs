@@ -19,9 +19,7 @@ pub(super) fn pick() -> Option<Retained<SCContentFilter>> {
 
     let config = unsafe { SCContentSharingPickerConfiguration::new() };
     unsafe {
-        config.setAllowedPickerModes(
-            SCContentSharingPickerMode::SingleDisplay | SCContentSharingPickerMode::SingleWindow,
-        );
+        config.setAllowedPickerModes(SCContentSharingPickerMode::all());
     }
 
     let picker = unsafe { SCContentSharingPicker::sharedPicker() };
