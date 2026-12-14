@@ -16,24 +16,43 @@ cargo add macos-instant-replay
 use std::{
     fs::File,
     io::{BufWriter, Write},
+    num::NonZeroU16,
     path::Path,
     thread,
     time::Duration,
 };
 
-use macos_instant_replay::{ContentFilter, RawRecording, RecorderError};
+use macos_instant_replay::{
+    Channels, Codec, ContentFilter, RawRecording, RecorderConfig, RecorderError,
+};
 
 fn main() {
     // shows the system picker, returns None if the user cancels
     let filter = ContentFilter::pick().expect("user shouldn't cancel prompt");
 
-    // keeps the last 3 seconds of video and audio
-    let recorder = filter.start_recording(3.0);
+    let config = RecorderConfig::builder()
+        // REQUIRED
+        .filter(filter)
+        .buffer_duration(30.0) // keeps the last 30 seconds
+        // OPTIONAL
+        .width(1920) // output resolution, content is stretched to fit
+        .height(1080)
+        .maximum_frame_rate(60) // max fps, 0 = display native refresh rate
+        .shows_cursor(true)
+        .show_mouse_clicks(false) // draws a circle around mouse clicks
+        .captures_audio(true)
+        .audio_channels(Channels::Stereo)
+        .excludes_current_process_audio(true) // leave this app's own sounds out of recording
+        .codec(Codec::Hevc)
+        .max_keyframe_interval(NonZeroU16::MIN) // maximum seconds between keyframes
+        .average_bit_rate(8_000_000) // target bit rate that the encoder tries to achieve in the long term
+        .build();
+    let recorder = config.start_recording();
 
-    for i in 0..5 {
+    for i in 0..3 {
         thread::sleep(Duration::from_secs(2));
-        // returns the last 3 seconds as a unmuxed raw HEVC MPEG-4 video frames
-        write_to(format!("output{}.mp4", i), recorder.get());
+        // returns up to the last 30 seconds unmuxed
+        write_to(format!("output{i}.mp4"), recorder.get());
     }
 }
 
@@ -43,7 +62,7 @@ fn write_to(path: impl AsRef<Path>, recording: Result<RawRecording, RecorderErro
         Ok(recording) => recording,
         Err(e) => {
             println!("recorder broke: {}", e.reason());
-            // the last 3 seconds of video still available after error
+            // the buffered video is still available after an error
             e.into_inner()
         }
     };

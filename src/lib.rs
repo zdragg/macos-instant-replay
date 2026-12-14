@@ -1,3 +1,7 @@
 mod recorder;
 
-pub use recorder::{ContentFilter, Recorder, RecorderError, writer::RawRecording};
+// config
+pub use recorder::{Channels, Codec, ContentFilter, RecorderConfig, RecorderConfigBuilder};
+
+// recording
+pub use recorder::{RawRecording, Recorder, RecorderError};

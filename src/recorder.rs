@@ -1,8 +1,9 @@
 mod common;
+mod config;
 mod encoder;
 mod picker;
 mod stream;
-pub(super) mod writer;
+mod writer;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -10,8 +11,12 @@ use objc2::{Message, rc::Retained};
 use objc2_foundation::NSError;
 use objc2_screen_capture_kit::SCContentFilter;
 
-use crate::recorder::{encoder::BufferQueue, stream::Stream, writer::RawRecording};
+pub use crate::recorder::config::{Channels, Codec, RecorderConfig, RecorderConfigBuilder};
+use crate::recorder::config::{EncoderConfig, StreamConfig};
+pub use crate::recorder::writer::RawRecording;
+use crate::recorder::{encoder::BufferQueue, stream::Stream};
 
+#[derive(Clone)]
 pub struct ContentFilter(Retained<SCContentFilter>);
 
 impl ContentFilter {
@@ -23,11 +28,6 @@ impl ContentFilter {
     /// create filter from an Apple `SCContentFilter`
     pub fn from(filter: &SCContentFilter) -> Self {
         Self(filter.retain())
-    }
-
-    /// begin the recording process
-    pub fn start_recording(&self, buffer_duration: f64) -> Recorder {
-        Recorder::start(&self.0, buffer_duration)
     }
 }
 
@@ -53,24 +53,11 @@ impl RecorderError {
 }
 
 impl Recorder {
-    /// Start recording. Blocks until the user finishes selection.
-    ///
-    /// `buffer_duration` is how long the footage kept in the recorder should be, in seconds.
-    ///
-    /// Returns `None` if the user cancels the window selection prompt.
-    fn start(content_filter: &SCContentFilter, buffer_duration: f64) -> Self {
-        let point_pixel_scale = unsafe { content_filter.pointPixelScale() };
-        let rect = unsafe { content_filter.contentRect() }.standardize().size;
-        // Width and height of the captured video, in pixels
-        let (width, height) = (
-            (rect.width * f64::from(point_pixel_scale)).round() as usize,
-            (rect.height * f64::from(point_pixel_scale)).round() as usize,
-        );
-
+    fn start(stream_config: StreamConfig<'_>, encoder_config: EncoderConfig) -> Self {
         let error = Arc::new(OnceLock::new());
         let (raw_tx, raw_rx) = std::sync::mpsc::channel();
-        let stream = Stream::start(content_filter, width, height, raw_tx, error.clone());
-        let queue = encoder::spawn(width, height, buffer_duration, raw_rx);
+        let stream = Stream::start(stream_config, raw_tx, error.clone());
+        let queue = encoder::spawn(encoder_config, raw_rx);
 
         Self {
             _stream: stream,

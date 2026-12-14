@@ -9,11 +9,14 @@ use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::CMSampleBuffer;
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCStream, SCStreamConfiguration, SCStreamDelegate,
-    SCStreamOutput, SCStreamOutputType,
+    SCCaptureResolutionType, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput,
+    SCStreamOutputType,
 };
 
-use crate::recorder::common::{SampleBufferKind, SendSampleBuffer};
+use crate::recorder::{
+    StreamConfig,
+    common::{SampleBufferKind, SendSampleBuffer},
+};
 
 pub(super) struct Stream {
     stream: Retained<SCStream>,
@@ -24,9 +27,7 @@ pub(super) struct Stream {
 
 impl Stream {
     pub(super) fn start(
-        content_filter: &SCContentFilter,
-        width: usize,
-        height: usize,
+        config: StreamConfig<'_>,
         raw_tx: Sender<SendSampleBuffer>,
         error_storage: Arc<OnceLock<Retained<NSError>>>,
     ) -> Self {
@@ -34,16 +35,22 @@ impl Stream {
         unsafe {
             stream_config.setCaptureResolution(SCCaptureResolutionType::Best);
             stream_config.setColorSpaceName(kCGColorSpaceSRGB);
-            stream_config.setWidth(width);
-            stream_config.setHeight(height);
-            stream_config.setCapturesAudio(true);
+            stream_config.setWidth(config.width);
+            stream_config.setHeight(config.height);
+            stream_config.setPreservesAspectRatio(false);
+            stream_config.setCapturesAudio(config.captures_audio);
+            stream_config.setShowsCursor(config.shows_cursor);
+            stream_config.setShowMouseClicks(config.show_mouse_clicks);
+            stream_config.setExcludesCurrentProcessAudio(config.excludes_current_process_audio);
+            stream_config.setMinimumFrameInterval(config.minimum_frame_interval);
+            stream_config.setChannelCount(config.channel_count);
         };
 
         let stream_delegate = StreamDelegate::new(error_storage.clone());
         let stream = unsafe {
             SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
-                content_filter,
+                config.filter,
                 &stream_config,
                 Some(ProtocolObject::from_ref(&*stream_delegate)),
             )
@@ -58,14 +65,14 @@ impl Stream {
                     SCStreamOutputType::Screen,
                     None,
                 )
-                .expect("failed to add output to stream");
+                .unwrap();
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
                     ProtocolObject::from_ref(&*stream_output_handler),
                     SCStreamOutputType::Audio,
                     None,
                 )
-                .expect("failed to add output to stream");
+                .unwrap();
         }
 
         // Start stream

@@ -49,3 +49,14 @@ pub(super) fn is_keyframe(buffer: &CMSampleBuffer) -> bool {
         None => true,
     }
 }
+
+pub(crate) trait CheckStatus {
+    fn check(self);
+}
+
+impl CheckStatus for i32 {
+    #[track_caller]
+    fn check(self) {
+        assert_eq!(self, 0, "OSStatus error {self}");
+    }
+}

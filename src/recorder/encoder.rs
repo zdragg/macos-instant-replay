@@ -17,34 +17,34 @@ use objc2_core_foundation::{CFBoolean, CFNumber, CFRetained};
 use objc2_core_media::{
     CMAudioFormatDescription, CMAudioFormatDescriptionCreate,
     CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMSampleBuffer, CMTime,
-    CMTimeFlags, CMTimeRoundingMethod, kCMTimeInvalid, kCMVideoCodecType_HEVC,
+    CMTimeFlags, CMTimeRoundingMethod, kCMTimeInvalid,
 };
 use objc2_foundation::{NSMutableCopying, NSNumber};
 use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AllowOpenGOP,
-    kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+    kVTCompressionPropertyKey_AverageBitRate,
+    kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, kVTCompressionPropertyKey_RealTime,
 };
 
 use crate::recorder::{
-    common::{SampleBufferKind, SendSampleBuffer, is_keyframe},
+    EncoderConfig,
+    common::{CheckStatus, SampleBufferKind, SendSampleBuffer, is_keyframe},
     writer::RawRecording,
 };
 
 pub(super) fn spawn(
-    width: usize,
-    height: usize,
-    buffer_duration: f64,
+    config: EncoderConfig,
     raw_rx: Receiver<SendSampleBuffer>,
 ) -> Arc<Mutex<BufferQueue>> {
-    let queue = Arc::new(Mutex::new(BufferQueue::new(buffer_duration)));
+    let queue = Arc::new(Mutex::new(BufferQueue::new(config.buffer_duration)));
 
     std::thread::spawn({
         let queue1 = queue.clone();
         let queue2 = queue.clone();
         move || {
             let audio_encoder = AudioEncoder::new(queue1);
-            let video_encoder = VideoEncoder::new(width, height, queue2);
+            let video_encoder = VideoEncoder::new(config, queue2);
             while let Ok(buffer) = raw_rx.recv() {
                 match buffer.kind {
                     SampleBufferKind::Audio => audio_encoder.encode(&buffer),
@@ -63,15 +63,15 @@ struct VideoEncoder {
 }
 
 impl VideoEncoder {
-    fn new(width: usize, height: usize, queue: Arc<Mutex<BufferQueue>>) -> Self {
+    fn new(config: EncoderConfig, queue: Arc<Mutex<BufferQueue>>) -> Self {
         unsafe extern "C-unwind" fn on_encoded(
             queue_ptr: *mut c_void,
             _frame_refcon: *mut c_void,
-            status: i32, // OSStatus is an alias for i32
+            status: i32,
             _flags: VTEncodeInfoFlags,
             buffer_ptr: *mut CMSampleBuffer,
         ) {
-            assert_eq!(status, 0, "frame encoding failed ({status})");
+            status.check();
             let buffer = match NonNull::new(buffer_ptr) {
                 Some(frame) => unsafe { CFRetained::retain(frame) },
                 None => {
@@ -81,10 +81,7 @@ impl VideoEncoder {
             };
 
             let num_samples = unsafe { buffer.num_samples() };
-            assert_eq!(
-                num_samples, 1,
-                "expected 1 media sample in CMSampleBuffer, found {num_samples}"
-            );
+            assert_eq!(num_samples, 1);
 
             let queue: &Mutex<BufferQueue> = unsafe { &*(queue_ptr.cast()) };
             queue.lock().unwrap().push(SendSampleBuffer {
@@ -97,12 +94,12 @@ impl VideoEncoder {
 
         // Setup compression session
         let mut session_ptr = std::ptr::null_mut();
-        let status = unsafe {
+        unsafe {
             VTCompressionSession::create(
                 None,
-                width as i32,
-                height as i32,
-                kCMVideoCodecType_HEVC,
+                config.width as i32,
+                config.height as i32,
+                config.codec,
                 None,
                 None,
                 None,
@@ -110,34 +107,55 @@ impl VideoEncoder {
                 queue_ptr.cast_mut().cast(),
                 NonNull::from_mut(&mut session_ptr),
             )
-        };
-        assert_eq!(status, 0, "VTCompressionSession creation failed ({status})");
+            .check();
+        }
         let Some(nonnull_session_ptr) = NonNull::new(session_ptr) else {
             panic!("VTCompressionSession creation failed")
         };
         let session = unsafe { CFRetained::from_raw(nonnull_session_ptr) };
 
         unsafe {
-            // Maximum 1 second between keyframes
-            VTSessionSetProperty(
-                &session,
-                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-                Some(&CFNumber::new_i32(1)),
-            );
-
             // Only allow frames to reference the latest keyframe
             VTSessionSetProperty(
                 &session,
                 kVTCompressionPropertyKey_AllowOpenGOP,
                 Some(CFBoolean::new(false)),
-            );
+            )
+            .check();
 
             // Keep pts and dts in sync
             VTSessionSetProperty(
                 &session,
                 kVTCompressionPropertyKey_AllowFrameReordering,
                 Some(CFBoolean::new(false)),
-            );
+            )
+            .check();
+
+            // real time recording + encoding
+            VTSessionSetProperty(
+                &session,
+                kVTCompressionPropertyKey_RealTime,
+                Some(CFBoolean::new(true)),
+            )
+            .check();
+
+            // Max time between keyframes, in seconds. Equal to how much longer output
+            // might be compared to configured setting.
+            VTSessionSetProperty(
+                &session,
+                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+                Some(&CFNumber::new_i32(config.max_keyframe_interval)),
+            )
+            .check();
+
+            if let Some(avg_bitrate) = config.average_bit_rate {
+                VTSessionSetProperty(
+                    &session,
+                    kVTCompressionPropertyKey_AverageBitRate,
+                    Some(&CFNumber::new_i64(avg_bitrate)),
+                )
+                .check();
+            }
         }
 
         VideoEncoder { session, queue_ptr }
@@ -148,17 +166,18 @@ impl VideoEncoder {
             return;
         };
 
-        let status = unsafe {
-            self.session.encode_frame(
-                &cv_buffer,
-                buffer.presentation_time_stamp(),
-                buffer.duration(),
-                None,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(status, 0, "frame encoding failed ({status})");
+        unsafe {
+            self.session
+                .encode_frame(
+                    &cv_buffer,
+                    buffer.presentation_time_stamp(),
+                    buffer.duration(),
+                    None,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+                .check();
+        }
     }
 }
 
@@ -187,17 +206,15 @@ impl AudioEncoder {
             .first_sample_init
             .get_or_init(|| FirstSampleInit::init(buffer));
 
-        let status = unsafe {
-            buffer.copy_pcm_data_into_audio_buffer_list(
-                0,
-                (*input_frame_count).try_into().unwrap(),
-                input_buffer.mutableAudioBufferList(),
-            )
+        unsafe {
+            buffer
+                .copy_pcm_data_into_audio_buffer_list(
+                    0,
+                    (*input_frame_count).try_into().unwrap(),
+                    input_buffer.mutableAudioBufferList(),
+                )
+                .check();
         };
-        assert_eq!(
-            status, 0,
-            "copying pcm data to audio buffer list failed ({status})"
-        );
 
         let input_buffer_ptr: *mut AVAudioBuffer = Retained::as_ptr(input_buffer).cast_mut().cast();
         let buffer_inserted = Cell::new(false);
@@ -248,7 +265,7 @@ impl AudioEncoder {
 
         let mut block_buffer_ptr = std::ptr::null_mut();
         let byte_length = unsafe { output_buffer.byteLength() } as usize;
-        let status = unsafe {
+        unsafe {
             CMBlockBuffer::create_with_memory_block(
                 None,
                 std::ptr::null_mut(),
@@ -260,14 +277,14 @@ impl AudioEncoder {
                 0,
                 NonNull::from_mut(&mut block_buffer_ptr),
             )
-        };
-        assert_eq!(0, status);
+            .check();
+        }
         let block_buffer = unsafe { CFRetained::from_raw(NonNull::new(block_buffer_ptr).unwrap()) };
 
-        let status = unsafe {
+        unsafe {
             CMBlockBuffer::replace_data_bytes(output_buffer.data(), &block_buffer, 0, byte_length)
+                .check();
         };
-        assert_eq!(0, status);
 
         let next = CMTime {
             value: pts_counter.get(),
@@ -278,7 +295,7 @@ impl AudioEncoder {
         pts_counter.update(|v| v + 1024);
 
         let mut sample_buffer_ptr = std::ptr::null_mut();
-        let status = unsafe {
+        unsafe {
             CMAudioSampleBufferCreateReadyWithPacketDescriptions(
                 None,
                 &block_buffer,
@@ -288,8 +305,8 @@ impl AudioEncoder {
                 output_buffer.packetDescriptions(),
                 NonNull::from_mut(&mut sample_buffer_ptr),
             )
+            .check();
         };
-        assert_eq!(0, status);
         let sample_buffer =
             unsafe { CFRetained::from_raw(NonNull::new(sample_buffer_ptr).unwrap()) };
         self.queue.lock().unwrap().push(SendSampleBuffer {
@@ -345,12 +362,12 @@ impl FirstSampleInit {
 
         let settings_copy = unsafe { input_format.settings() }.mutableCopy();
         settings_copy.insert(
-            unsafe { AVFormatIDKey }.expect("AVFormatIDKey should be available"),
+            unsafe { AVFormatIDKey }.unwrap(),
             &NSNumber::new_u32(kAudioFormatMPEG4AAC),
         );
         let output_format =
             unsafe { AVAudioFormat::initWithSettings(AVAudioFormat::alloc(), &settings_copy) }
-                .expect("the modification made to the settings dict should be valid");
+                .unwrap();
 
         (input_format, output_format)
     }
@@ -366,7 +383,7 @@ impl FirstSampleInit {
                 output_format,
             )
         }
-        .expect("AVAudioConverter should be able to perform the specified audio format conversion")
+        .unwrap()
     }
 
     fn input_buffer(
@@ -380,7 +397,7 @@ impl FirstSampleInit {
                 input_frame_count.try_into().unwrap(),
             )
         }
-        .expect("AVAudioBuffer should be initialized successfully");
+        .unwrap();
         unsafe { buffer.setFrameLength(input_frame_count as u32) };
         buffer
     }
@@ -414,7 +431,7 @@ impl FirstSampleInit {
         let stream_description_ptr = NonNull::from_ref(&stream_description);
 
         let mut format_description_ptr = std::ptr::null();
-        let status = unsafe {
+        unsafe {
             CMAudioFormatDescriptionCreate(
                 None,
                 stream_description_ptr,
@@ -425,8 +442,8 @@ impl FirstSampleInit {
                 None,
                 NonNull::from_mut(&mut format_description_ptr),
             )
+            .check();
         };
-        assert_eq!(status, 0);
 
         unsafe { CFRetained::from_raw(NonNull::new(format_description_ptr.cast_mut()).unwrap()) }
     }

@@ -17,7 +17,7 @@ use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags, kCMTimeIndefinite, k
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
 
-use crate::recorder::common::{SampleBufferKind, SendSampleBuffer};
+use crate::recorder::common::{CheckStatus, SampleBufferKind, SendSampleBuffer};
 
 pub struct RawRecording {
     pub(super) buffers: Vec<SendSampleBuffer>,
@@ -50,10 +50,10 @@ impl RawRecording {
 
         unsafe {
             if let Some(video_input) = video_input.as_ref() {
-                writer.addInput(&video_input);
+                writer.addInput(video_input);
             };
             if let Some(audio_input) = audio_input.as_ref() {
-                writer.addInput(&audio_input);
+                writer.addInput(audio_input);
             };
             writer.setOutputFileTypeProfile(Some(AVFileTypeProfileMPEG4AppleHLS.unwrap()));
             writer.setPreferredOutputSegmentInterval(kCMTimeIndefinite);
@@ -135,20 +135,22 @@ fn find_earliest_video_pts(buffers: &[SendSampleBuffer]) -> CMTime {
 
 fn rebase_timestamp(buffer: &CMSampleBuffer, offset: CMTime) -> CFRetained<CMSampleBuffer> {
     let mut array_entries_needed = 0;
-    let status = unsafe {
-        buffer.sample_timing_info_array(0, std::ptr::null_mut(), &mut array_entries_needed)
+    unsafe {
+        buffer
+            .sample_timing_info_array(0, std::ptr::null_mut(), &mut array_entries_needed)
+            .check();
     };
-    assert_eq!(status, 0);
 
     let mut timing_array = Vec::with_capacity(array_entries_needed as usize);
-    let status = unsafe {
-        buffer.sample_timing_info_array(
-            array_entries_needed,
-            timing_array.as_mut_ptr(),
-            std::ptr::null_mut(),
-        )
+    unsafe {
+        buffer
+            .sample_timing_info_array(
+                array_entries_needed,
+                timing_array.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+            .check();
     };
-    assert_eq!(status, 0);
     unsafe { timing_array.set_len(array_entries_needed as usize) };
 
     for timing in &mut timing_array {
@@ -159,7 +161,7 @@ fn rebase_timestamp(buffer: &CMSampleBuffer, offset: CMTime) -> CFRetained<CMSam
     }
 
     let mut sample_buffer_ptr = std::ptr::null_mut();
-    let status = unsafe {
+    unsafe {
         CMSampleBuffer::create_copy_with_new_timing(
             None,
             buffer,
@@ -167,8 +169,8 @@ fn rebase_timestamp(buffer: &CMSampleBuffer, offset: CMTime) -> CFRetained<CMSam
             timing_array.as_ptr(),
             NonNull::from_mut(&mut sample_buffer_ptr),
         )
+        .check();
     };
-    assert_eq!(status, 0);
 
     // create rule
     unsafe { CFRetained::from_raw(NonNull::new(sample_buffer_ptr).unwrap()) }
