@@ -13,7 +13,7 @@ use objc2_av_foundation::{
     AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeAudio, AVMediaTypeVideo,
 };
 use objc2_core_foundation::CFRetained;
-use objc2_core_media::{CMSampleBuffer, CMTime, kCMTimeIndefinite, kCMTimeZero};
+use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags, kCMTimeIndefinite, kCMTimeZero};
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
 
@@ -24,14 +24,14 @@ pub struct RawRecording {
 }
 
 impl RawRecording {
-    /// muxes raw frames into fMP4 bytes, returns empty if either no audio or no video frame or both
-    pub fn mux(self) -> Vec<impl Deref<Target = [u8]>> {
+    /// muxes raw frames into fMP4 bytes, returns `None` if no frames
+    pub fn mux(self) -> Option<Vec<impl Deref<Target = [u8]>>> {
         // writer state is autoreleased, but doesn't drop automatically in Rust,
         // leaks if the pool doesn't autorelease pop
         objc2::rc::autoreleasepool(|_| self.mux_in_autoreleasepool())
     }
 
-    fn mux_in_autoreleasepool(self) -> Vec<impl Deref<Target = [u8]>> {
+    fn mux_in_autoreleasepool(self) -> Option<Vec<impl Deref<Target = [u8]>>> {
         let writer = unsafe {
             AVAssetWriter::initWithContentType(
                 AVAssetWriter::alloc(),
@@ -42,16 +42,19 @@ impl RawRecording {
         let segments = Arc::new(Segments::new());
         let writer_output = WriterOutput::new(segments.clone());
 
-        // ensures at least one video and one audio buffer exists
-        let Some(video_input) = video_input(&self.buffers) else {
-            return vec![];
-        };
-        let Some(audio_input) = audio_input(&self.buffers) else {
-            return vec![];
-        };
+        let (video_input, audio_input) =
+            match (video_input(&self.buffers), audio_input(&self.buffers)) {
+                (None, None) => return None,
+                (a, b) => (a, b),
+            };
+
         unsafe {
-            writer.addInput(&video_input);
-            writer.addInput(&audio_input);
+            if let Some(video_input) = video_input.as_ref() {
+                writer.addInput(&video_input);
+            };
+            if let Some(audio_input) = audio_input.as_ref() {
+                writer.addInput(&audio_input);
+            };
             writer.setOutputFileTypeProfile(Some(AVFileTypeProfileMPEG4AppleHLS.unwrap()));
             writer.setPreferredOutputSegmentInterval(kCMTimeIndefinite);
             writer.setDelegate(Some(ProtocolObject::from_ref(&*writer_output)));
@@ -81,10 +84,12 @@ impl RawRecording {
             })
         });
 
+        // audio_input exists if at least one audio buffer exists, same for video
+        // therefore it is safe to unwrap
         for buffer in buffers_with_rebased_timestamp {
             let input = match buffer.kind {
-                SampleBufferKind::Audio => &audio_input,
-                SampleBufferKind::Video => &video_input,
+                SampleBufferKind::Audio => audio_input.as_ref().unwrap(),
+                SampleBufferKind::Video => video_input.as_ref().unwrap(),
             };
             while unsafe { !input.isReadyForMoreMediaData() } {
                 std::hint::spin_loop();
@@ -120,7 +125,12 @@ fn find_earliest_video_pts(buffers: &[SendSampleBuffer]) -> CMTime {
             Some(buf.presentation_time_stamp())
         })
         .reduce(|min, this| unsafe { min.minimum(this) })
-        .unwrap()
+        .unwrap_or(CMTime {
+            value: 0,
+            timescale: 1,
+            flags: CMTimeFlags::Valid,
+            epoch: 0,
+        })
 }
 
 fn rebase_timestamp(buffer: &CMSampleBuffer, offset: CMTime) -> CFRetained<CMSampleBuffer> {
@@ -238,8 +248,8 @@ impl Segments {
         guard.push(segment_data);
     }
 
-    fn get(&self) -> Vec<SegmentData> {
-        let mut vec = vec![self.init_segment.get().unwrap().to_owned()];
+    fn get(&self) -> Option<Vec<SegmentData>> {
+        let mut vec = vec![self.init_segment.get()?.to_owned()];
         vec.extend(
             self.separable_segments
                 .lock()
@@ -247,7 +257,7 @@ impl Segments {
                 .iter()
                 .map(|data| data.to_owned()),
         );
-        vec
+        Some(vec)
     }
 }
 

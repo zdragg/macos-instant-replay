@@ -49,7 +49,7 @@ fn write_to(path: impl AsRef<Path>, recording: Result<RawRecording, RecorderErro
     };
 
     // mux the raw frames into fragmented HEVC MPEG-4 video
-    let bytes = recording.mux();
+    let bytes = recording.mux().unwrap();
 
     let file = File::create(path.as_ref()).unwrap();
     let mut buf_writer = BufWriter::new(file);
