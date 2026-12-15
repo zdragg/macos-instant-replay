@@ -29,9 +29,12 @@ pub(super) fn pick() -> Option<Retained<SCContentFilter>> {
         picker.addObserver(ProtocolObject::from_ref(&*observer));
         picker.present();
     }
-    let filter = observer.ivars().rx.recv().expect("sender dropped");
 
-    unsafe { picker.removeObserver(ProtocolObject::from_ref(&*observer)) };
+    let filter = observer.ivars().rx.recv().expect("sender dropped");
+    unsafe {
+        picker.removeObserver(ProtocolObject::from_ref(&*observer));
+        picker.setActive(false);
+    }
 
     filter.map(|f| f.0)
 }
