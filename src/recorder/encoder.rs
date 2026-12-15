@@ -482,17 +482,22 @@ impl BufferQueue {
         let is_keyframe = is_keyframe(&buffer);
 
         // drop all before (not including) the frame on this index
-        // in other words, pop this many elements from thr front
+        // in other words, pop this many elements from the front
         let mut drop_all_before = 0;
         for (i, (pts, is_keyframe, _)) in self.buffers.iter().enumerate() {
             if !is_keyframe {
+                // buffer must begin with a keyframe
                 continue;
             }
             if (latest_pts - *pts) > self.duration {
                 drop_all_before = i;
+            } else {
+                break;
             }
         }
-        self.buffers.drain(..drop_all_before);
+        if drop_all_before != 0 {
+            self.buffers.drain(..drop_all_before);
+        }
 
         self.buffers.push_back((latest_pts, is_keyframe, buffer));
     }
