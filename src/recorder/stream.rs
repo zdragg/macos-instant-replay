@@ -40,7 +40,6 @@ impl Stream {
             stream_config.setPreservesAspectRatio(false);
             stream_config.setCapturesAudio(config.captures_audio);
             stream_config.setShowsCursor(config.shows_cursor);
-            stream_config.setShowMouseClicks(config.show_mouse_clicks);
             stream_config.setExcludesCurrentProcessAudio(config.excludes_current_process_audio);
             stream_config.setMinimumFrameInterval(config.minimum_frame_interval);
             stream_config.setChannelCount(config.channel_count);

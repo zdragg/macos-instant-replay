@@ -12,6 +12,10 @@ use macos_instant_replay::{
 };
 
 fn main() {
+    if !macos_instant_replay::is_supported() {
+        panic!("requires macOS 14+")
+    }
+
     // shows the system picker, returns None if the user cancels
     let filter = ContentFilter::pick().expect("user shouldn't cancel prompt");
 
@@ -21,10 +25,9 @@ fn main() {
         .buffer_duration(30.0) // keeps the last 30 seconds
         // OPTIONAL
         .width(1920) // output resolution, content is stretched to fit
-        .height(1080)
+        .height(1080) // if unset, uses original resolution
         .maximum_frame_rate(60) // max fps, 0 = display native refresh rate
         .shows_cursor(true)
-        .show_mouse_clicks(false) // draws a circle around mouse clicks
         .captures_audio(true)
         .audio_channels(Channels::Stereo)
         .excludes_current_process_audio(true) // leave this app's own sounds out of recording

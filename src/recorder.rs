@@ -22,6 +22,7 @@ pub struct ContentFilter(Retained<SCContentFilter>);
 impl ContentFilter {
     /// use system picker to pick windows
     pub fn pick() -> Option<Self> {
+        ensure_supported();
         picker::pick().map(ContentFilter)
     }
 
@@ -54,6 +55,7 @@ impl RecorderError {
 
 impl Recorder {
     fn start(stream_config: StreamConfig<'_>, encoder_config: EncoderConfig) -> Self {
+        ensure_supported();
         let error = Arc::new(OnceLock::new());
         let (raw_tx, raw_rx) = std::sync::mpsc::channel();
         let stream = Stream::start(stream_config, raw_tx, error.clone());
@@ -76,4 +78,19 @@ impl Recorder {
             }),
         }
     }
+}
+
+/// A function used to check whether the environment is supported.
+///
+/// The crate makes use of features introduced in macOS version 14.
+pub fn is_supported() -> bool {
+    objc2::available!(macos = 14.0)
+}
+
+#[track_caller]
+fn ensure_supported() {
+    assert!(
+        is_supported(),
+        "macos-instant-replay requires macOS 14.0 or later"
+    );
 }

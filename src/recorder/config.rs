@@ -24,9 +24,6 @@ pub struct RecorderConfig {
     /// Whether the cursor is visible.
     #[builder(default = true)]
     pub shows_cursor: bool,
-    /// Whether a circle is drawn around the cursor click.
-    #[builder(default = false)]
-    pub show_mouse_clicks: bool,
     /// Whether audio from this current process is excluded.
     #[builder(default = false)]
     pub excludes_current_process_audio: bool,
@@ -75,7 +72,6 @@ pub(super) struct StreamConfig<'a> {
     pub(super) filter: &'a SCContentFilter,
     pub(super) minimum_frame_interval: CMTime,
     pub(super) shows_cursor: bool,
-    pub(super) show_mouse_clicks: bool,
     pub(super) excludes_current_process_audio: bool,
     pub(super) channel_count: isize,
     pub(super) captures_audio: bool,
@@ -117,7 +113,6 @@ impl RecorderConfig {
             filter: &self.filter.0,
             minimum_frame_interval,
             shows_cursor: self.shows_cursor,
-            show_mouse_clicks: self.show_mouse_clicks,
             excludes_current_process_audio: self.excludes_current_process_audio,
             channel_count,
             captures_audio: self.captures_audio,
