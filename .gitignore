@@ -1,4 +1,4 @@
 /target
 .DS_Store
 examples/scratch.rs
-output*.mp4
+clip*.mp4

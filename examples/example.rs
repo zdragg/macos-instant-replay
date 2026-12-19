@@ -1,67 +1,132 @@
+//! A small recorder CLI.
+//!
+//! Enter r to save the last 30 seconds to `clip{i}.mp4`.
+//! Enter q to quit.
+//!
+//! Has error handling.
+
 use std::{
     fs::File,
     io::{BufWriter, Write},
     num::NonZeroU16,
-    path::Path,
-    thread,
+    sync::Arc,
     time::Duration,
 };
 
 use macos_instant_replay::{
-    Channels, Codec, ContentFilter, RawRecording, RecorderConfig, RecorderError,
+    config::{Channels, Codec, ContentFilter, RecorderConfig},
+    error::RecordingError,
+    nz_duration,
 };
 
-fn main() {
-    if !macos_instant_replay::is_supported() {
-        panic!("requires macOS 14+")
-    }
+enum Event {
+    RecorderError(Arc<RecordingError>),
+    GetRecording,
+    Quit,
+}
 
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // shows the system picker, returns None if the user cancels
-    let filter = ContentFilter::pick().expect("user shouldn't cancel prompt");
+    let filter = ContentFilter::pick()?.expect("user shouldn't cancel prompt");
 
     let config = RecorderConfig::builder()
         // REQUIRED
         .filter(filter)
-        .buffer_duration(30.0) // keeps the last 30 seconds
+        .buffer_duration(nz_duration!(Duration::from_secs(30))) // keeps the last 30 seconds
         // OPTIONAL
         .width(1920) // output resolution, content is stretched to fit
         .height(1080) // if unset, uses original resolution
-        .maximum_frame_rate(60) // max fps, 0 = display native refresh rate
+        .maximum_frame_rate(NonZeroU16::new(60).unwrap())
         .shows_cursor(true)
         .captures_audio(true)
-        .audio_channels(Channels::Stereo)
+        .audio_channels(Channels::Stereo) // Stereo, Mono
         .excludes_current_process_audio(true) // leave this app's own sounds out of recording
-        .codec(Codec::Hevc)
-        .max_keyframe_interval(NonZeroU16::MIN) // maximum seconds between keyframes
+        .codec(Codec::Hevc) // H264, HEVC
+        .max_keyframe_interval(nz_duration!(Duration::from_secs(1))) // maximum seconds between keyframes
         .average_bit_rate(8_000_000) // target bit rate that the encoder tries to achieve in the long term
         .build();
-    let recorder = config.start_recording();
 
-    for i in 0..3 {
-        thread::sleep(Duration::from_secs(2));
-        // returns up to the last 30 seconds unmuxed
-        write_to(format!("output{i}.mp4"), recorder.get());
-    }
-}
+    let (event_tx, event_rx) = std::sync::mpsc::channel();
 
-fn write_to(path: impl AsRef<Path>, recording: Result<RawRecording, RecorderError>) {
-    // explicitly handle error
-    let recording = match recording {
-        Ok(recording) => recording,
-        Err(e) => {
-            println!("recorder broke: {}", e.reason());
-            // the buffered video is still available after an error
-            e.into_inner()
+    let recorder = config.start_recording_with({
+        let event_tx = event_tx.clone();
+        move |error| {
+            let _ = event_tx.send(Event::RecorderError(error));
         }
-    };
+    })?;
 
-    // mux the raw frames into fragmented HEVC MPEG-4 video
-    let bytes = recording.mux().unwrap();
+    let handle = std::thread::spawn(
+        move || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            for line in std::io::stdin().lines() {
+                if let Ok(line) = line {
+                    match line.as_str() {
+                        "r" => {
+                            let _ = event_tx.send(Event::GetRecording);
+                        }
+                        "q" => {
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let _ = event_tx.send(Event::Quit);
+            Ok(())
+        },
+    );
 
-    let file = File::create(path.as_ref()).unwrap();
-    let mut buf_writer = BufWriter::new(file);
+    let mut output_count = 0;
+    while let Ok(event) = event_rx.recv() {
+        match event {
+            Event::GetRecording => {
+                // explicitly handle error
+                let maybe_unmuxed = match recorder.get() {
+                    Ok(recording) => recording,
+                    Err(e) => {
+                        eprintln!("recorder broke: {}", snafu::Report::from_error(&e));
+                        // the buffered video is still available after an error
+                        e.into_unmuxed()
+                    }
+                };
 
-    for byte_segment in bytes {
-        buf_writer.write_all(&byte_segment).unwrap()
+                let Some(unmuxed) = maybe_unmuxed else {
+                    println!("tried to get recording but nothing was captured");
+                    continue;
+                };
+                // mux the raw frames into fragmented HEVC MPEG-4 video
+                let muxed = unmuxed.mux()?;
+
+                let file = File::create(format!("clip{output_count}.mp4"))?;
+                output_count += 1;
+                let mut buf_writer = BufWriter::new(file);
+                for byte_segment in muxed.get() {
+                    buf_writer.write_all(byte_segment)?
+                }
+            }
+            Event::RecorderError(e) => {
+                eprintln!("recorder broke: {}", snafu::Report::from_error(e));
+                // all subsequent recorder.get() will be errors
+                let maybe_unmuxed = recorder.get().unwrap_err().into_unmuxed();
+                let Some(unmuxed) = maybe_unmuxed else {
+                    println!("tried to get recording but nothing was captured");
+                    break;
+                };
+
+                let muxed = unmuxed.mux()?;
+
+                let file = File::create("clip_after_error.mp4")?;
+                let mut buf_writer = BufWriter::new(file);
+                for byte_segment in muxed.get() {
+                    buf_writer.write_all(byte_segment)?
+                }
+                break;
+            }
+            Event::Quit => {
+                handle.join().unwrap()?;
+                break;
+            }
+        }
     }
+
+    Ok(())
 }
