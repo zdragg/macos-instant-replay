@@ -13,8 +13,8 @@ use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::CMSampleBuffer;
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput,
-    SCStreamOutputType,
+    SCCaptureResolutionType, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorCode,
+    SCStreamOutput, SCStreamOutputType,
 };
 use snafu::ResultExt;
 use sync_wrapper::SyncWrapper;
@@ -210,10 +210,19 @@ define_class!(
     }
 );
 
+///
 #[derive(Debug, snafu::Snafu)]
-#[snafu(display("stream stopped"))]
-pub struct StreamStoppedError {
-    source: Retained<NSError>,
+#[non_exhaustive]
+pub enum StreamStoppedError {
+    /// "When the error parameter has the code SCStreamErrorUserStopped, the user
+    /// took an intentional action to cancel the stream. Treat errors of this type
+    /// as expected and recoverable failures."
+    ///
+    /// [Apple's documentation](https://developer.apple.com/documentation/screencapturekit/scstreamdelegate/stream(_:didstopwitherror:)?language=objc)
+    #[snafu(display("stream stopped by user"))]
+    UserStopped { source: Retained<NSError> },
+    #[snafu(display("stream failed"))]
+    Failed { source: Retained<NSError> },
 }
 
 impl StreamDelegate {
@@ -223,9 +232,13 @@ impl StreamDelegate {
     }
 
     fn handle_stop(&self, error: &NSError) {
-        let error = StreamStoppedError {
-            source: Message::retain(error),
+        let error = Message::retain(error);
+        let error = if error.code() == SCStreamErrorCode::UserStopped.0 {
+            StreamStoppedError::UserStopped { source: error }
+        } else {
+            StreamStoppedError::Failed { source: error }
         };
+
         self.ivars().error.set(error.into());
     }
 }
