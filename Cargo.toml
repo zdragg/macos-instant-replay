@@ -1,6 +1,6 @@
 [package]
 name = "macos-instant-replay"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "a library for keeping the last few seconds of a window or display on macOS"
 readme = "README.md"
