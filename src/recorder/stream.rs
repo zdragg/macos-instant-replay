@@ -180,10 +180,7 @@ impl StreamOutputHandler {
         if self
             .ivars()
             .raw_tx
-            .send(SyncCMSampleBuffer {
-                data: Type::retain(buffer),
-                kind,
-            })
+            .send(SyncCMSampleBuffer::new(Type::retain(buffer), kind))
             .is_err()
         {
             // the receiver in encoder has dropped, encoder has errored

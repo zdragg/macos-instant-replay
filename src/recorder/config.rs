@@ -192,12 +192,10 @@ impl RecorderConfig {
                 let rect = unsafe { self.filter.0.contentRect() }.standardize().size;
                 let width = match width {
                     Some(width) => width,
-                    #[allow(clippy::cast_possible_truncation)]
                     None => (rect.width * f64::from(point_pixel_scale)).round() as usize,
                 };
                 let height = match height {
                     Some(height) => height,
-                    #[allow(clippy::cast_possible_truncation)]
                     None => (rect.height * f64::from(point_pixel_scale)).round() as usize,
                 };
                 (width, height)

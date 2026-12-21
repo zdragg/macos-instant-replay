@@ -10,8 +10,14 @@ pub(crate) const AUDIO_SAMPLE_RATE: u32 = 48000;
 
 #[derive(Clone, Debug)]
 pub(crate) struct SyncCMSampleBuffer {
-    pub(crate) data: CFRetained<CMSampleBuffer>,
+    pub(crate) buffer: CFRetained<CMSampleBuffer>,
     pub(crate) kind: SampleBufferKind,
+}
+
+impl SyncCMSampleBuffer {
+    pub(crate) fn new(buffer: CFRetained<CMSampleBuffer>, kind: SampleBufferKind) -> Self {
+        Self { buffer, kind }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +29,7 @@ pub(crate) enum SampleBufferKind {
 impl Deref for SyncCMSampleBuffer {
     type Target = CMSampleBuffer;
     fn deref(&self) -> &Self::Target {
-        &self.data
+        &self.buffer
     }
 }
 

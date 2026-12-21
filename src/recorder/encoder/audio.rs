@@ -198,10 +198,10 @@ impl AudioEncoder {
             )
         };
 
-        self.queue.lock().push(SyncCMSampleBuffer {
-            data: sample_buffer,
-            kind: SampleBufferKind::Audio,
-        })?;
+        self.queue.lock().push(SyncCMSampleBuffer::new(
+            sample_buffer,
+            SampleBufferKind::Audio,
+        ))?;
 
         Ok(())
     }

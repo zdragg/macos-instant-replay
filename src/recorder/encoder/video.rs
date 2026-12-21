@@ -160,10 +160,9 @@ unsafe extern "C-unwind" fn on_encoded(
         }
     };
 
-    let result = queue.lock().push(SyncCMSampleBuffer {
-        data: buffer,
-        kind: SampleBufferKind::Video,
-    });
+    let result = queue
+        .lock()
+        .push(SyncCMSampleBuffer::new(buffer, SampleBufferKind::Video));
     if let Err(e) = result
         .context(CheckKeyframeSnafu)
         .context(AppendVideoBufferSnafu)
