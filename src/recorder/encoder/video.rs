@@ -144,27 +144,28 @@ unsafe extern "C-unwind" fn on_encoded(
     buffer_ptr: *mut CMSampleBuffer,
 ) {
     let VideoOutputContext { queue, error } = unsafe { &*(output_context_ptr.cast()) };
-    if let Err(e) = StatusError::check("VTCompressionSessionOutputCallback", status)
-        .map_err(AppendVideoBufferError::from)
-    {
+    if let Err(e) = handle_encoded(status, queue, buffer_ptr) {
         error.set(e);
-        return;
     }
+}
 
+fn handle_encoded(
+    status: i32,
+    queue: &Mutex<BufferQueue>,
+    buffer_ptr: *mut CMSampleBuffer,
+) -> Result<(), AppendVideoBufferError> {
+    StatusError::check("VTCompressionSessionOutputCallback", status)?;
     let buffer = match NonNull::new(buffer_ptr) {
         Some(frame) => unsafe { CFRetained::retain(frame) },
         None => {
             // frame was dropped
-            return;
+            return Ok(());
         }
     };
-
-    let result = queue
+    queue
         .lock()
-        .push(SyncCMSampleBuffer::new(buffer, SampleBufferKind::Video));
-    if let Err(e) = result.map_err(AppendVideoBufferError::from) {
-        error.set(e);
-    };
+        .push(SyncCMSampleBuffer::new(buffer, SampleBufferKind::Video))?;
+    Ok(())
 }
 
 impl VideoEncoder {
