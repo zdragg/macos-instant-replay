@@ -7,8 +7,7 @@ use objc2_core_media::{
 
 use crate::{
     Recorder,
-    error::RecordingError,
-    recorder::{StartRecorderError, picker::ContentFilter},
+    recorder::{StartRecorderError, error_storage::RecordingError, picker::ContentFilter},
 };
 
 #[derive(Builder, Debug, Clone)]

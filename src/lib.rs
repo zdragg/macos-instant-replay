@@ -13,15 +13,10 @@ pub mod config {
 }
 
 pub mod error {
-    pub use crate::recorder::encoder::audio::AppendAudioBufferError;
-    pub use crate::recorder::encoder::video::{AppendVideoBufferError, SpawnVideoEncoderError};
-    pub use crate::recorder::encoder::{AppendBufferError, CheckKeyframeError, SpawnEncoderError};
+    pub use crate::recorder::StartRecorderError;
+    pub use crate::recorder::error_storage::{GetRecordingError, RecordingError};
     pub use crate::recorder::picker::PickContentError;
-    pub use crate::recorder::shared::{MissingIdentifierError, StatusError};
-    pub use crate::recorder::stream::{StartStreamError, StreamStoppedError};
-    pub use crate::recorder::version::UnsupportedOSVersionError;
     pub use crate::recorder::writer::MuxSampleError;
-    pub use crate::recorder::{GetRecordingError, RecordingError, StartRecorderError};
 }
 
 #[doc(hidden)]

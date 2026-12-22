@@ -25,8 +25,7 @@ use crate::recorder::{
 };
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum StartStreamError {
+pub(crate) enum StartStreamError {
     #[snafu(display("adding stream output failed"))]
     AddStreamOutput { source: Retained<NSError> },
 
@@ -212,8 +211,7 @@ define_class!(
 
 ///
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum StreamStoppedError {
+pub(crate) enum StreamStoppedError {
     /// "When the error parameter has the code SCStreamErrorUserStopped, the user
     /// took an intentional action to cancel the stream. Treat errors of this type
     /// as expected and recoverable failures."
@@ -239,6 +237,12 @@ impl StreamDelegate {
             StreamStoppedError::Failed { source: error }
         };
 
-        self.ivars().error.set(error.into());
+        self.ivars().error.set(error);
+    }
+}
+
+impl StreamStoppedError {
+    pub(crate) fn is_user_stopped(&self) -> bool {
+        matches!(self, StreamStoppedError::UserStopped { .. })
     }
 }

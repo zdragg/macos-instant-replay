@@ -104,7 +104,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
             }
             Event::RecorderError(e) => {
-                eprintln!("recorder broke: {}", snafu::Report::from_error(e));
+                let filename = if e.is_user_stopped() {
+                    println!("user stopped the stream, saving clip and exiting");
+                    "clip_before_stop.mp4"
+                } else {
+                    eprintln!("recorder broke: {}", snafu::Report::from_error(e));
+                    "clip_before_error.mp4"
+                };
+
                 // all subsequent recorder.get() will be errors
                 let maybe_unmuxed = recorder.get().unwrap_err().into_unmuxed();
                 let Some(unmuxed) = maybe_unmuxed else {
@@ -114,7 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
                 let muxed = unmuxed.mux()?;
 
-                let file = File::create("clip_after_error.mp4")?;
+                let file = File::create(filename)?;
                 let mut buf_writer = BufWriter::new(file);
                 for byte_segment in muxed.get() {
                     buf_writer.write_all(byte_segment)?

@@ -9,18 +9,17 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, kVTCompressionPropertyKey_RealTime,
 };
 use parking_lot::Mutex;
-use snafu::{OptionExt, ResultExt};
+use snafu::OptionExt;
 
 use crate::recorder::{
-    AppendBufferSnafu, ErrorStorage,
+    ErrorStorage,
     config::EncoderConfig,
-    encoder::{AppendVideoBufferSnafu, BufferQueue, CheckKeyframeError},
+    encoder::{BufferQueue, CheckKeyframeError},
     shared::{SampleBufferKind, StatusError, SyncCMSampleBuffer},
 };
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum SpawnVideoEncoderError {
+pub(crate) enum SpawnVideoEncoderError {
     #[snafu(transparent)]
     Status { source: StatusError },
 
@@ -123,12 +122,14 @@ impl VideoEncoder {
 }
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum AppendVideoBufferError {
+pub(crate) enum AppendVideoBufferError {
     #[snafu(transparent)]
     Status { source: StatusError },
 
-    #[snafu(display("failed to check whether a buffer was a keyframe"))]
+    #[snafu(
+        context(false),
+        display("failed to check whether a buffer was a keyframe")
+    )]
     CheckKeyframe { source: CheckKeyframeError },
 
     #[snafu(display("failed to get CVImageBuffer from CMSampleBuffer"))]
@@ -145,8 +146,6 @@ unsafe extern "C-unwind" fn on_encoded(
     let VideoOutputContext { queue, error } = unsafe { &*(output_context_ptr.cast()) };
     if let Err(e) = StatusError::check("VTCompressionSessionOutputCallback", status)
         .map_err(AppendVideoBufferError::from)
-        .context(AppendVideoBufferSnafu)
-        .context(AppendBufferSnafu)
     {
         error.set(e);
         return;
@@ -163,11 +162,7 @@ unsafe extern "C-unwind" fn on_encoded(
     let result = queue
         .lock()
         .push(SyncCMSampleBuffer::new(buffer, SampleBufferKind::Video));
-    if let Err(e) = result
-        .context(CheckKeyframeSnafu)
-        .context(AppendVideoBufferSnafu)
-        .context(AppendBufferSnafu)
-    {
+    if let Err(e) = result.map_err(AppendVideoBufferError::from) {
         error.set(e);
     };
 }

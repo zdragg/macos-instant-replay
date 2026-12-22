@@ -11,18 +11,19 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
     SCContentSharingPickerMode, SCContentSharingPickerObserver, SCStream,
 };
-use snafu::IntoError;
 
 use crate::recorder::version;
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum PickContentError {
+pub struct PickContentError(InnerPickContentError);
+
+#[derive(Debug, snafu::Snafu)]
+enum InnerPickContentError {
     #[snafu(transparent)]
     UnsupportedOsVersion {
         source: version::UnsupportedOSVersionError,
     },
-    #[snafu(display("content picker failed"))]
+    #[snafu(context(false), display("content picker failed"))]
     Failed { source: Retained<NSError> },
 }
 
@@ -75,13 +76,13 @@ impl ContentFilter {
             picker.setActive(false);
         }
 
-        filter
+        Ok(filter?)
     }
 }
 
 struct ObserverIVars {
-    filter_tx: SyncSender<Result<Option<ContentFilter>, PickContentError>>,
-    filter_rx: Receiver<Result<Option<ContentFilter>, PickContentError>>,
+    filter_tx: SyncSender<Result<Option<ContentFilter>, InnerPickContentError>>,
+    filter_rx: Receiver<Result<Option<ContentFilter>, InnerPickContentError>>,
 }
 
 impl ObserverIVars {
@@ -128,10 +129,7 @@ define_class!(
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
         fn did_fail(&self, error: &NSError) {
             let error = error.retain();
-            self.ivars()
-                .filter_tx
-                .send(Err(FailedSnafu.into_error(error)))
-                .unwrap();
+            self.ivars().filter_tx.send(Err(error.into())).unwrap();
         }
     }
 );

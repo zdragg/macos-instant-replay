@@ -19,7 +19,6 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime, kCMTimeIndefinite, kCMTimeZero};
 use objc2_foundation::{NSData, NSError, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
-// FIXME(once_cell_try): swap once stabilized
 use once_cell::unsync::OnceCell;
 use parking_lot::Mutex;
 use snafu::{IntoError, OptionExt};
@@ -31,8 +30,10 @@ use crate::recorder::shared::{
 type Result<T> = std::result::Result<T, MuxSampleError>;
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum MuxSampleError {
+pub struct MuxSampleError(InnerMuxSampleError);
+
+#[derive(Debug, snafu::Snafu)]
+enum InnerMuxSampleError {
     #[snafu(transparent)]
     Status { source: StatusError },
 
@@ -118,7 +119,8 @@ impl Unmuxed {
 
             if !writer.startWriting() {
                 return Err(StartWritingSnafu
-                    .into_error(writer.error().unwrap_or_else(shared::missing_error)));
+                    .into_error(writer.error().unwrap_or_else(shared::missing_error))
+                    .into());
             }
             writer.startSessionAtSourceTime(kCMTimeZero);
         }
@@ -134,7 +136,8 @@ impl Unmuxed {
 
         if unsafe { writer.status() } == AVAssetWriterStatus::Failed {
             return Err(FinishWritingSnafu
-                .into_error(unsafe { writer.error() }.unwrap_or_else(shared::missing_error)));
+                .into_error(unsafe { writer.error() }.unwrap_or_else(shared::missing_error))
+                .into());
         }
 
         Ok(Muxed {
@@ -175,6 +178,8 @@ impl<'a> InputAndBuffers<'a> {
                 SampleBufferKind::Video => video_cell,
                 SampleBufferKind::Audio => audio_cell,
             };
+
+            // FIXME(once_cell_try): swap once stabilized
             let input = input_cell.get_or_try_init(|| Self::init_input(&rebased_buffer))?;
 
             input_and_buffers.push((input.deref(), rebased_buffer));
@@ -261,7 +266,8 @@ impl<'a> InputAndBuffers<'a> {
             }
             if unsafe { !input.appendSampleBuffer(&buffer) } {
                 return Err(AppendSampleBufferSnafu
-                    .into_error(unsafe { writer.error() }.unwrap_or_else(shared::missing_error)));
+                    .into_error(unsafe { writer.error() }.unwrap_or_else(shared::missing_error))
+                    .into());
             }
         }
         Ok(())

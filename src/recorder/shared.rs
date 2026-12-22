@@ -39,7 +39,7 @@ unsafe impl Sync for SyncCMSampleBuffer {}
 
 #[derive(Debug, snafu::Snafu)]
 #[snafu(display("{operation} failed with OSStatus {code}"))]
-pub struct StatusError {
+pub(crate) struct StatusError {
     operation: &'static str,
     code: i32,
 }
@@ -60,7 +60,7 @@ pub(crate) fn missing_error() -> Retained<NSError> {
 
 #[derive(Debug, snafu::Snafu)]
 #[snafu(display("{name} is missing"))]
-pub struct MissingIdentifierError {
+pub(crate) struct MissingIdentifierError {
     name: &'static str,
 }
 

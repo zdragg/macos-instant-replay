@@ -1,49 +1,20 @@
 pub(crate) mod config;
 pub(crate) mod encoder;
+pub(crate) mod error_storage;
 pub(crate) mod picker;
 pub(crate) mod shared;
 pub(crate) mod stream;
 pub(crate) mod writer;
 
-use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use crate::error::GetRecordingError;
 use crate::recorder::config::{EncoderConfig, StreamConfig};
+use crate::recorder::error_storage::{ErrorStorage, RecordingError};
 use crate::recorder::writer::Unmuxed;
 use crate::recorder::{encoder::BufferQueue, stream::Stream};
-
-type Callback = Box<dyn FnOnce(Arc<RecordingError>) + Send + 'static>;
-
-pub(crate) struct ErrorStorage {
-    error: OnceLock<Arc<RecordingError>>,
-    callback: Mutex<Option<Callback>>,
-}
-
-impl ErrorStorage {
-    fn new(callback: impl FnOnce(Arc<RecordingError>) + Send + 'static) -> Arc<Self> {
-        Arc::new(Self {
-            error: OnceLock::new(),
-            callback: Mutex::new(Some(Box::new(callback))),
-        })
-    }
-
-    /// Stores `error`. Calls callback if store success.
-    fn set(&self, error: RecordingError) {
-        let error = Arc::new(error);
-
-        if self.error.set(error.clone()).is_ok()
-            && let Some(callback) = self.callback.lock().take()
-        {
-            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| callback(error)));
-        };
-    }
-
-    fn get(&self) -> Option<Arc<RecordingError>> {
-        self.error.get().cloned()
-    }
-}
 
 /// A recorder handle.
 pub struct Recorder {
@@ -53,8 +24,10 @@ pub struct Recorder {
 }
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum StartRecorderError {
+pub struct StartRecorderError(InnerStartRecorderError);
+
+#[derive(Debug, snafu::Snafu)]
+enum InnerStartRecorderError {
     #[snafu(transparent)]
     UnsupportedOsVersion {
         source: version::UnsupportedOSVersionError,
@@ -85,42 +58,12 @@ impl Recorder {
     }
 }
 
-#[derive(Debug, snafu::Snafu)]
-#[snafu(display("failed to get recording"))]
-pub struct GetRecordingError {
-    recording: Option<Unmuxed>,
-    #[snafu(source)]
-    reason: Arc<RecordingError>,
-}
-
-#[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum RecordingError {
-    #[snafu(transparent)]
-    StreamStopped { source: stream::StreamStoppedError },
-
-    #[snafu(display("failed when appending buffer to the encoder"))]
-    AppendBuffer { source: encoder::AppendBufferError },
-}
-
-impl GetRecordingError {
-    pub fn into_unmuxed(self) -> Option<Unmuxed> {
-        self.recording
-    }
-    pub fn reason(&self) -> &RecordingError {
-        &self.reason
-    }
-}
-
 impl Recorder {
     pub fn get(&self) -> Result<Option<Unmuxed>, GetRecordingError> {
         let recording = self.queue.lock().get();
         match self.error.get() {
             None => Ok(recording),
-            Some(err) => Err(GetRecordingError {
-                recording,
-                reason: err,
-            }),
+            Some(err) => Err(GetRecordingError::new(recording, err)),
         }
     }
 }
@@ -143,7 +86,7 @@ pub mod version {
 
     #[derive(Debug, snafu::Snafu)]
     #[snafu(display("macOS version {required} or later is required"))]
-    pub struct UnsupportedOSVersionError {
+    pub(crate) struct UnsupportedOSVersionError {
         required: OSVersion,
     }
 

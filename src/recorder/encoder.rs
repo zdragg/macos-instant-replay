@@ -10,33 +10,22 @@ use nunny::NonEmpty;
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_media::{CMTime, kCMSampleAttachmentKey_NotSync};
 use parking_lot::Mutex;
-use snafu::{OptionExt, ResultExt};
+use snafu::OptionExt;
 
 use crate::recorder::{
-    AppendBufferSnafu, EncoderConfig, ErrorStorage,
+    EncoderConfig, ErrorStorage,
     encoder::{
-        audio::{AppendAudioBufferError, AudioEncoder},
-        video::{AppendVideoBufferError, SpawnVideoEncoderError, VideoEncoder},
+        audio::AudioEncoder,
+        video::{SpawnVideoEncoderError, VideoEncoder},
     },
     shared::{SampleBufferKind, SyncCMSampleBuffer},
     writer::Unmuxed,
 };
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum SpawnEncoderError {
+pub(crate) enum SpawnEncoderError {
     #[snafu(transparent)]
     Video { source: SpawnVideoEncoderError },
-}
-
-#[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum AppendBufferError {
-    #[snafu(display("failed when appending buffer to the video encoder"))]
-    AppendVideoBuffer { source: AppendVideoBufferError },
-
-    #[snafu(display("failed when appending buffer to the audio encoder"))]
-    AppendAudioBuffer { source: AppendAudioBufferError },
 }
 
 pub(crate) fn spawn(
@@ -67,19 +56,20 @@ pub(crate) fn spawn(
                     // errored in a callback handler like on_encoded
                     return;
                 }
-                if let Err(e) = match buffer.kind {
-                    SampleBufferKind::Audio => audio_encoder
-                        .append(&buffer)
-                        .context(AppendAudioBufferSnafu),
-                    SampleBufferKind::Video => video_encoder
-                        .append(&buffer)
-                        .context(AppendVideoBufferSnafu),
-                }
-                .context(AppendBufferSnafu)
-                {
-                    error.set(e);
-                    return;
-                }
+                match buffer.kind {
+                    SampleBufferKind::Audio => {
+                        if let Err(e) = audio_encoder.append(&buffer) {
+                            error.set(e);
+                            return;
+                        }
+                    }
+                    SampleBufferKind::Video => {
+                        if let Err(e) = video_encoder.append(&buffer) {
+                            error.set(e);
+                            return;
+                        }
+                    }
+                };
             }
             // exit after sender drops
         }
@@ -145,8 +135,7 @@ impl BufferQueue {
 }
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum CheckKeyframeError {
+pub(crate) enum CheckKeyframeError {
     #[snafu(display("failed to get sample attachment dictionary from CMSampleBuffer"))]
     GetSampleAttachment,
     #[snafu(display("kCMSampleAttachmentKey_NotSync is not mapped to a CFBoolean"))]

@@ -23,8 +23,7 @@ use crate::recorder::{
 };
 
 #[derive(Debug, snafu::Snafu)]
-#[non_exhaustive]
-pub enum AppendAudioBufferError {
+pub(crate) enum AppendAudioBufferError {
     #[snafu(transparent)]
     Status { source: StatusError },
 
