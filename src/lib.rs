@@ -20,8 +20,3 @@ pub mod error {
     pub use crate::recorder::picker::{PickContentError, PickContentErrorKind};
     pub use crate::recorder::writer::MuxSampleError;
 }
-
-#[doc(hidden)]
-pub mod __private {
-    pub use crate::recorder::config::nz_duration_impl;
-}

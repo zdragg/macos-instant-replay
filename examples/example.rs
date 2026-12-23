@@ -10,13 +10,11 @@ use std::{
     io::{BufWriter, Write},
     num::NonZeroU16,
     sync::Arc,
-    time::Duration,
 };
 
 use macos_instant_replay::{
-    config::{Channels, Codec, ContentFilter, RecorderConfig},
+    config::{Channels, Codec, ContentFilter, NonZeroDuration, RecorderConfig},
     error::{PickContentErrorKind, RecordingError, RecordingErrorKind},
-    nz_duration,
 };
 
 enum Event {
@@ -43,7 +41,7 @@ fn main() -> color_eyre::Result<()> {
     let config = RecorderConfig::builder()
         // REQUIRED
         .filter(filter)
-        .buffer_duration(nz_duration!(Duration::from_secs(30))) // keeps the last 30 seconds
+        .buffer_duration(NonZeroDuration::from_secs::<30>()) // keeps the last 30 seconds
         // OPTIONAL
         .width(1920) // output resolution, content is stretched to fit
         .height(1080) // if unset, uses original resolution
@@ -53,7 +51,7 @@ fn main() -> color_eyre::Result<()> {
         .audio_channels(Channels::Stereo) // Stereo, Mono
         .excludes_current_process_audio(true) // leave this app's own sounds out of recording
         .codec(Codec::Hevc) // H264, HEVC
-        .max_keyframe_interval(nz_duration!(Duration::from_secs(1))) // maximum seconds between keyframes
+        .max_keyframe_interval(NonZeroDuration::from_secs::<1>()) // maximum seconds between keyframes
         .average_bit_rate(8_000_000) // target bit rate that the encoder tries to achieve in the long term
         .build();
 

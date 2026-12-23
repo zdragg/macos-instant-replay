@@ -51,52 +51,37 @@ pub struct RecorderConfig {
     /// In my testing, the keyframe interval often is approximately equal to this value itself.
     /// See the documentation for the `buffer_duration` field to see how this value can affect
     /// the actual buffer duration.
-    #[builder(default = crate::nz_duration!(Duration::from_secs(1)))]
+    #[builder(default = NonZeroDuration::from_secs::<1>())]
     pub max_keyframe_interval: NonZeroDuration,
     /// The target "desired" bit rate setting for the encoder, aimed to be achieved at long term.
     pub average_bit_rate: Option<u32>,
 }
 
-/// Duration, but never zero.
-///
-/// # Examples
-///
-/// This will compile:
-///
-/// ```
-/// # use core::time::Duration;
-/// # use macos_instant_replay::nz_duration;
-/// let nonzero_duration = nz_duration!(Duration::from_secs(123));
-/// ```
-///
-/// This will fail to compile:
-///
-/// ```compile_fail
-/// # use core::time::Duration;
-/// # use macos_instant_replay::nz_duration;
-/// let zero_duration = nz_duration!(Duration::ZERO); // [E0080]
-/// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct NonZeroDuration(pub(crate) Duration);
 
-pub const fn nz_duration_impl(duration: Duration) -> NonZeroDuration {
-    if duration.is_zero() {
-        panic!("duration must not be zero")
-    } else {
-        NonZeroDuration(duration)
-    }
-}
-
-#[macro_export]
-macro_rules! nz_duration {
-    ($duration:expr) => {{
-        const __DURATION: ::core::time::Duration = $duration;
-        {
-            const NZ_DURATION: $crate::config::NonZeroDuration =
-                $crate::__private::nz_duration_impl(__DURATION);
-            NZ_DURATION
+impl NonZeroDuration {
+    pub const fn new(duration: Duration) -> Option<Self> {
+        if duration.is_zero() {
+            None
+        } else {
+            Some(NonZeroDuration(duration))
         }
-    }};
+    }
+
+    pub const fn from_secs<const SECS: u64>() -> Self {
+        const { assert!(SECS != 0, "NonZeroDuration cannot be zero") }
+        NonZeroDuration(Duration::from_secs(SECS))
+    }
+
+    pub const fn from_millis<const SECS: u64>() -> Self {
+        const { assert!(SECS != 0, "NonZeroDuration cannot be zero") }
+        NonZeroDuration(Duration::from_millis(SECS))
+    }
+
+    pub const fn get(self) -> Duration {
+        self.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
