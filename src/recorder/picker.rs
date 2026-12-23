@@ -76,6 +76,7 @@ impl ContentFilter {
         let config = unsafe { SCContentSharingPickerConfiguration::new() };
         unsafe {
             config.setAllowedPickerModes(SCContentSharingPickerMode::all());
+            config.setAllowsChangingSelectedContent(false);
         }
 
         let picker = unsafe { SCContentSharingPicker::sharedPicker() };
