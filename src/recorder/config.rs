@@ -220,7 +220,7 @@ impl RecorderConfig {
     /// that causes the recording to stop.
     pub fn start_recording_with(
         &self,
-        error_callback: impl Fn(Arc<RecordingError>) + Send + Sync + 'static,
+        error_callback: impl Fn(Arc<RecordingError>) + Send + 'static,
     ) -> Result<Recorder, StartRecorderError> {
         let (width, height) = self.resolution();
         Recorder::start(

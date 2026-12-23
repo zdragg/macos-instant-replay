@@ -14,8 +14,10 @@ pub mod config {
 
 pub mod error {
     pub use crate::recorder::StartRecorderError;
-    pub use crate::recorder::error_storage::{GetRecordingError, RecordingError};
-    pub use crate::recorder::picker::PickContentError;
+    pub use crate::recorder::error_storage::{
+        GetRecordingError, RecordingError, RecordingErrorKind,
+    };
+    pub use crate::recorder::picker::{PickContentError, PickContentErrorKind};
     pub use crate::recorder::writer::MuxSampleError;
 }
 

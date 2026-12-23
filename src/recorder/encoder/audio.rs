@@ -98,16 +98,19 @@ impl AudioEncoder {
         let input_buffer_ptr: *mut AVAudioBuffer = Retained::as_ptr(input_buffer).cast_mut().cast();
 
         let maybe_ptr = Cell::new(Some(input_buffer_ptr));
+
         let input_block = RcBlock::new(
             move |_packet_count: u32,
                   out_status: NonNull<AVAudioConverterInputStatus>|
                   -> *mut AVAudioBuffer {
                 match maybe_ptr.take() {
                     Some(ptr) => {
+                        // SAFETY: destination is designed to be written to
                         unsafe { out_status.write(AVAudioConverterInputStatus::HaveData) };
                         ptr
                     }
                     None => {
+                        // SAFETY: destination is designed to be written to
                         unsafe { out_status.write(AVAudioConverterInputStatus::NoDataNow) };
                         std::ptr::null_mut()
                     }
@@ -123,6 +126,7 @@ impl AudioEncoder {
                 RcBlock::as_ptr(&input_block),
             )
         };
+        drop(input_block);
 
         match status {
             AVAudioConverterOutputStatus::HaveData => {

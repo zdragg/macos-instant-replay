@@ -15,7 +15,7 @@ use std::{
 
 use macos_instant_replay::{
     config::{Channels, Codec, ContentFilter, RecorderConfig},
-    error::RecordingError,
+    error::{PickContentErrorKind, RecordingError, RecordingErrorKind},
     nz_duration,
 };
 
@@ -25,9 +25,20 @@ enum Event {
     Quit,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // shows the system picker, returns None if the user cancels
-    let filter = ContentFilter::pick()?.expect("user shouldn't cancel prompt");
+fn main() -> color_eyre::Result<()> {
+    color_eyre::install()?;
+
+    // shows the system picker
+    let filter = match ContentFilter::pick() {
+        Ok(filter) => filter,
+        Err(err) => match err.kind() {
+            PickContentErrorKind::UserCancelled => {
+                println!("user cancelled selection, exiting");
+                return Ok(());
+            }
+            _ => return Err(err.into()),
+        },
+    };
 
     let config = RecorderConfig::builder()
         // REQUIRED
@@ -55,25 +66,22 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     })?;
 
-    let handle = std::thread::spawn(
-        move || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-            for line in std::io::stdin().lines() {
-                if let Ok(line) = line {
-                    match line.as_str() {
-                        "r" => {
-                            let _ = event_tx.send(Event::GetRecording);
-                        }
-                        "q" => {
-                            break;
-                        }
-                        _ => {}
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            if let Ok(line) = line {
+                match line.as_str() {
+                    "r" => {
+                        let _ = event_tx.send(Event::GetRecording);
                     }
+                    "q" => {
+                        break;
+                    }
+                    _ => {}
                 }
             }
-            let _ = event_tx.send(Event::Quit);
-            Ok(())
-        },
-    );
+        }
+        let _ = event_tx.send(Event::Quit);
+    });
 
     let mut output_count = 0;
     while let Ok(event) = event_rx.recv() {
@@ -104,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
             }
             Event::RecorderError(e) => {
-                let filename = if e.is_user_stopped() {
+                let filename = if matches!(e.kind(), RecordingErrorKind::UserStopped) {
                     println!("user stopped the stream, saving clip and exiting");
                     "clip_before_stop.mp4"
                 } else {
@@ -129,7 +137,6 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 break;
             }
             Event::Quit => {
-                handle.join().unwrap()?;
                 break;
             }
         }

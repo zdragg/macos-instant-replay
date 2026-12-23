@@ -1,7 +1,4 @@
-use std::{
-    ops::Deref,
-    sync::mpsc::{Receiver, SyncSender},
-};
+use std::{ops::Deref, sync::OnceLock};
 
 use objc2::{
     AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
@@ -23,15 +20,34 @@ enum InnerPickContentError {
     UnsupportedOsVersion {
         source: version::UnsupportedOSVersionError,
     },
+
+    #[snafu(display("user cancelled content selection"))]
+    UserCancelled,
+
     #[snafu(context(false), display("content picker failed"))]
     Failed { source: Retained<NSError> },
+}
+
+impl PickContentError {
+    pub fn kind(&self) -> PickContentErrorKind {
+        match self.0 {
+            InnerPickContentError::UserCancelled => PickContentErrorKind::UserCancelled,
+            _ => PickContentErrorKind::Internal,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PickContentErrorKind {
+    UserCancelled,
+    Internal,
 }
 
 #[derive(Clone, Debug)]
 pub struct ContentFilter(pub(crate) Retained<SCContentFilter>);
 
-// SAFETY: ScreenCaptureKit probably creates a new SCContentFilter on each did_update(),
-// so it probably doesn't hold a reference to a filter that it already provided.
+// SAFETY: SCContentFilter should be immutable.
 unsafe impl Send for ContentFilter {}
 unsafe impl Sync for ContentFilter {}
 
@@ -47,8 +63,8 @@ impl ContentFilter {
     pub fn from(filter: &SCContentFilter) -> Self {
         Self(filter.retain())
     }
-    /// Either picks a single window or a single display. Returns `Ok(None)` if user cancelled selection.
-    pub fn pick() -> Result<Option<Self>, PickContentError> {
+    /// Either picks a single window or a single display.
+    pub fn pick() -> Result<Self, PickContentError> {
         version::is_supported()?;
 
         // https://github.com/JXA-Cookbook/JXA-Cookbook/issues/27#issuecomment-277517668
@@ -70,7 +86,12 @@ impl ContentFilter {
             picker.present();
         }
 
-        let filter = observer.ivars().filter_rx.recv().unwrap();
+        let filter = match observer.ivars().filter.wait() {
+            PickResult::Picked(filter) => Ok(filter.to_owned()),
+            PickResult::Failed(error) => Err(error.to_owned().into()),
+            PickResult::Cancelled => Err(UserCancelledSnafu.build()),
+        };
+
         unsafe {
             picker.removeObserver(ProtocolObject::from_ref(&*observer));
             picker.setActive(false);
@@ -81,17 +102,32 @@ impl ContentFilter {
 }
 
 struct ObserverIVars {
-    filter_tx: SyncSender<Result<Option<ContentFilter>, InnerPickContentError>>,
-    filter_rx: Receiver<Result<Option<ContentFilter>, InnerPickContentError>>,
+    filter: OnceLock<PickResult>,
+}
+
+enum PickResult {
+    Picked(ContentFilter),
+    Failed(Retained<NSError>),
+    Cancelled,
 }
 
 impl ObserverIVars {
     fn new() -> Self {
-        let (filter_tx, filter_rx) = std::sync::mpsc::sync_channel(1);
         Self {
-            filter_tx,
-            filter_rx,
+            filter: OnceLock::new(),
         }
+    }
+    fn handle_cancel(&self) {
+        let _ = self.filter.set(PickResult::Cancelled);
+    }
+
+    fn handle_update(&self, filter: &SCContentFilter) {
+        let filter = ContentFilter(filter.retain());
+        let _ = self.filter.set(PickResult::Picked(filter));
+    }
+
+    fn handle_fail(&self, error: &NSError) {
+        let _ = self.filter.set(PickResult::Failed(error.retain()));
     }
 }
 
@@ -106,30 +142,25 @@ define_class!(
     unsafe impl SCContentSharingPickerObserver for Observer {
         /// Tells the observer that a sharing picker canceled selection for a stream.
         #[unsafe(method(contentSharingPicker:didCancelForStream:))]
-        fn did_cancel(&self, picker: &SCContentSharingPicker, stream: Option<&SCStream>) {
-            self.ivars().filter_tx.send(Ok(None)).unwrap();
+        fn did_cancel(&self, _picker: &SCContentSharingPicker, _stream: Option<&SCStream>) {
+            self.ivars().handle_cancel();
         }
 
         /// Tells the observer that a sharing picker updated the content filter for a stream.
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
         fn did_update(
             &self,
-            picker: &SCContentSharingPicker,
+            _picker: &SCContentSharingPicker,
             filter: &SCContentFilter,
-            stream: Option<&SCStream>,
+            _stream: Option<&SCStream>,
         ) {
-            // Print filter address. If it returns different addresses on each did_update(),
-            // then ScreenCaptureKit makes a new SCContentFilter every time.
-            // println!("{:?}", filter as *const _);
-            let filter = ContentFilter(filter.retain());
-            self.ivars().filter_tx.send(Ok(Some(filter))).unwrap();
+            self.ivars().handle_update(filter);
         }
 
         /// Tells the observer that a sharing picker was unable to start.
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
         fn did_fail(&self, error: &NSError) {
-            let error = error.retain();
-            self.ivars().filter_tx.send(Err(error.into())).unwrap();
+            self.ivars().handle_fail(error);
         }
     }
 );

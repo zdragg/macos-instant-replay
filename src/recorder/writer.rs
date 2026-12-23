@@ -19,6 +19,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime, kCMTimeIndefinite, kCMTimeZero};
 use objc2_foundation::{NSData, NSError, NSObject, NSObjectProtocol};
 use objc2_uniform_type_identifiers::UTType;
+// FIXME(once_cell_try): swap once stabilized
 use once_cell::unsync::OnceCell;
 use parking_lot::Mutex;
 use snafu::{IntoError, OptionExt};
@@ -60,6 +61,9 @@ enum InnerMuxSampleError {
 
     #[snafu(display("AVAssetWriter failed to finish writing"))]
     FinishWriting { source: Retained<NSError> },
+
+    #[snafu(display("tried to let AVAssetWriter finish writing but the handler was dropped"))]
+    FinishWritingHandlerDropped,
 }
 
 #[derive(Clone, Debug)]
@@ -127,12 +131,15 @@ impl Unmuxed {
 
         input_and_buffers.append_all(&writer)?;
 
-        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-        let block = RcBlock::new(move || {
-            done_tx.send(()).unwrap();
-        });
-        unsafe { writer.finishWritingWithCompletionHandler(&block) };
-        done_rx.recv().unwrap();
+        let (finish_tx, finish_rx) = std::sync::mpsc::sync_channel(1);
+        unsafe {
+            writer.finishWritingWithCompletionHandler(&RcBlock::new(move || {
+                let _ = finish_tx.send(());
+            }))
+        };
+        finish_rx
+            .recv()
+            .map_err(|_| FinishWritingHandlerDroppedSnafu.build())?;
 
         if unsafe { writer.status() } == AVAssetWriterStatus::Failed {
             return Err(FinishWritingSnafu
@@ -179,7 +186,6 @@ impl<'a> InputAndBuffers<'a> {
                 SampleBufferKind::Audio => audio_cell,
             };
 
-            // FIXME(once_cell_try): swap once stabilized
             let input = input_cell.get_or_try_init(|| Self::init_input(&rebased_buffer))?;
 
             input_and_buffers.push((input.deref(), rebased_buffer));

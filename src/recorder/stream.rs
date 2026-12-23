@@ -1,7 +1,10 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::Sender,
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    time::Duration,
 };
 
 use block2::RcBlock;
@@ -31,6 +34,9 @@ pub(crate) enum StartStreamError {
 
     #[snafu(display("starting stream capture failed"))]
     StartCapture { source: Retained<NSError> },
+
+    #[snafu(display("tried to start stream capture but the handler was dropped"))]
+    StartCaptureHandlerDropped,
 }
 
 pub(crate) struct Stream {
@@ -94,13 +100,19 @@ impl Stream {
                 .context(AddStreamOutputSnafu)?;
         }
 
-        let (error_tx, error_rx) = std::sync::mpsc::sync_channel(1);
-        let block = RcBlock::new(move |error: *mut NSError| {
-            let result = unsafe { Retained::retain(error) }.map_or(Ok(()), Err);
-            error_tx.send(result).unwrap();
-        });
-        unsafe { stream.startCaptureWithCompletionHandler(Some(&block)) };
-        error_rx.recv().unwrap().context(StartCaptureSnafu)?;
+        let (start_tx, start_rx) = std::sync::mpsc::sync_channel(1);
+        unsafe {
+            stream.startCaptureWithCompletionHandler(Some(&RcBlock::new(
+                move |error: *mut NSError| {
+                    let result = Retained::retain(error).map_or(Ok(()), Err);
+                    let _ = start_tx.send(result);
+                },
+            )))
+        };
+        start_rx
+            .recv()
+            .map_err(|_| StartCaptureHandlerDroppedSnafu.build())?
+            .context(StartCaptureSnafu)?;
 
         Ok(Self {
             stream: SyncWrapper::new(SendSCStream(stream)),
@@ -112,24 +124,26 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if !self
+        if self
             .stream_output
             .ivars()
             .stopped
             .swap(true, Ordering::Relaxed)
         {
-            let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
-            let block = RcBlock::new(move |_error: *mut NSError| {
-                done_tx.send(()).unwrap();
-            });
-            unsafe {
-                self.stream
-                    .get_mut()
-                    .0
-                    .stopCaptureWithCompletionHandler(Some(&block));
-            }
-            done_rx.recv().unwrap();
+            return;
         }
+        let (stop_tx, stop_rx) = std::sync::mpsc::sync_channel(1);
+        unsafe {
+            self.stream
+                .get_mut()
+                .0
+                .stopCaptureWithCompletionHandler(Some(&RcBlock::new(
+                    move |_error: *mut NSError| {
+                        let _ = stop_tx.send(());
+                    },
+                )));
+        }
+        let _ = stop_rx.recv_timeout(Duration::from_secs(5));
     }
 }
 
@@ -238,11 +252,5 @@ impl StreamDelegate {
         };
 
         self.ivars().error.set(error);
-    }
-}
-
-impl StreamStoppedError {
-    pub(crate) fn is_user_stopped(&self) -> bool {
-        matches!(self, StreamStoppedError::UserStopped { .. })
     }
 }

@@ -24,8 +24,14 @@ use crate::recorder::{
 
 #[derive(Debug, snafu::Snafu)]
 pub(crate) enum SpawnEncoderError {
-    #[snafu(transparent)]
-    Video { source: SpawnVideoEncoderError },
+    #[snafu(context(false), display("failed to spawn video encoder"))]
+    SpawnVideo { source: SpawnVideoEncoderError },
+
+    #[snafu(display("tried to spawn video encoder but the handler was dropped"))]
+    SpawnVideoHandlerDropped,
+
+    #[snafu(context(false), display("failed to spawn thread for the encoder"))]
+    SpawnThread { source: std::io::Error },
 }
 
 pub(crate) fn spawn(
@@ -34,47 +40,52 @@ pub(crate) fn spawn(
     error: Arc<ErrorStorage>,
 ) -> Result<Arc<Mutex<BufferQueue>>, SpawnEncoderError> {
     let queue = Arc::new(Mutex::new(BufferQueue::new(config.buffer_duration)));
-    let (spawn_error_tx, spawn_error_rx) = std::sync::mpsc::sync_channel(1);
+    let (video_tx, video_rx) = std::sync::mpsc::channel();
 
-    std::thread::spawn({
-        let queue1 = queue.clone();
-        let queue2 = queue.clone();
-        move || {
-            let mut audio_encoder = AudioEncoder::new(queue1);
-            let video_encoder = match VideoEncoder::new(config, queue2, error.clone()) {
-                Ok(encoder) => {
-                    spawn_error_tx.send(Ok(())).unwrap();
-                    encoder
-                }
-                Err(e) => {
-                    spawn_error_tx.send(Err(e)).unwrap();
-                    return;
-                }
-            };
-            while let Ok(buffer) = raw_rx.recv() {
-                if error.get().is_some() {
-                    // errored in a callback handler like on_encoded
-                    return;
-                }
-                match buffer.kind {
-                    SampleBufferKind::Audio => {
-                        if let Err(e) = audio_encoder.append(&buffer) {
-                            error.set(e);
-                            return;
-                        }
+    std::thread::Builder::new()
+        .name("macos-instant-replay encoder".into())
+        .spawn({
+            let queue1 = queue.clone();
+            let queue2 = queue.clone();
+            move || {
+                let mut audio_encoder = AudioEncoder::new(queue1);
+                let video_encoder = match VideoEncoder::new(config, queue2, error.clone()) {
+                    Ok(encoder) => {
+                        let _ = video_tx.send(Ok(()));
+                        encoder
                     }
-                    SampleBufferKind::Video => {
-                        if let Err(e) = video_encoder.append(&buffer) {
-                            error.set(e);
-                            return;
-                        }
+                    Err(e) => {
+                        let _ = video_tx.send(Err(e));
+                        return;
                     }
                 };
+                while let Ok(buffer) = raw_rx.recv() {
+                    if error.get().is_some() {
+                        // errored in a callback handler like on_encoded
+                        return;
+                    }
+                    match buffer.kind {
+                        SampleBufferKind::Audio => {
+                            if let Err(e) = audio_encoder.append(&buffer) {
+                                error.set(e);
+                                return;
+                            }
+                        }
+                        SampleBufferKind::Video => {
+                            if let Err(e) = video_encoder.append(&buffer) {
+                                error.set(e);
+                                return;
+                            }
+                        }
+                    };
+                }
+                // exit after sender drops
             }
-            // exit after sender drops
-        }
-    });
-    spawn_error_rx.recv().unwrap()?;
+        })?;
+
+    video_rx
+        .recv()
+        .map_err(|_| SpawnVideoHandlerDroppedSnafu.build())??;
 
     Ok(queue)
 }

@@ -5,7 +5,11 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::recorder::writer::Unmuxed;
+use crate::recorder::{
+    encoder::{audio::AppendAudioBufferError, video::AppendVideoBufferError},
+    stream::StreamStoppedError,
+    writer::Unmuxed,
+};
 
 type Callback = Box<dyn FnOnce(Arc<RecordingError>) + Send + 'static>;
 
@@ -52,19 +56,20 @@ pub struct RecordingError(InnerRecordingError);
 #[derive(Debug, snafu::Snafu)]
 pub(crate) enum InnerRecordingError {
     #[snafu(transparent)]
-    StreamStopped {
-        source: crate::recorder::stream::StreamStoppedError,
-    },
+    StreamStopped { source: StreamStoppedError },
 
     #[snafu(context(false), display("failed to append video buffer to encoder"))]
-    AppendVideoBuffer {
-        source: crate::recorder::encoder::video::AppendVideoBufferError,
-    },
+    AppendVideoBuffer { source: AppendVideoBufferError },
 
     #[snafu(context(false), display("failed to append audio buffer to encoder"))]
-    AppendAudioBuffer {
-        source: crate::recorder::encoder::audio::AppendAudioBufferError,
-    },
+    AppendAudioBuffer { source: AppendAudioBufferError },
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RecordingErrorKind {
+    UserStopped,
+    Internal,
 }
 
 impl GetRecordingError {
@@ -80,13 +85,13 @@ impl GetRecordingError {
 }
 
 impl RecordingError {
-    pub fn is_user_stopped(&self) -> bool {
-        self.0.is_user_stopped()
-    }
-}
+    pub fn kind(&self) -> RecordingErrorKind {
+        match self.0 {
+            InnerRecordingError::StreamStopped {
+                source: StreamStoppedError::UserStopped { .. },
+            } => RecordingErrorKind::UserStopped,
 
-impl InnerRecordingError {
-    pub(crate) fn is_user_stopped(&self) -> bool {
-        matches!(self, InnerRecordingError::StreamStopped { source } if source.is_user_stopped())
+            _ => RecordingErrorKind::Internal,
+        }
     }
 }

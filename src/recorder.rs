@@ -32,9 +32,9 @@ enum InnerStartRecorderError {
     UnsupportedOsVersion {
         source: version::UnsupportedOSVersionError,
     },
-    #[snafu(transparent)]
+    #[snafu(context(false), display("failed to start stream"))]
     StartStream { source: stream::StartStreamError },
-    #[snafu(transparent)]
+    #[snafu(context(false), display("failed to spawn encoder"))]
     SpawnEncoder { source: encoder::SpawnEncoderError },
 }
 
@@ -91,8 +91,6 @@ pub mod version {
     }
 
     /// A function used to check whether the environment is supported.
-    ///
-    /// Returns Ok(()) if the environment is supported
     pub(crate) fn is_supported() -> Result<(), UnsupportedOSVersionError> {
         snafu::ensure!(
             objc2::available!(macos = 14.0),

@@ -7,9 +7,9 @@ macos-instant-replay is a Rust library for keeping the last few seconds of a win
 - ShadowPlay/Medal-style clip capture
 - Video duration precisely controlled between `buffer_duration` and `buffer_duration + max_keyframe_interval`
 - Video can be obtained from any thread with the `Send + Sync` handle, `Recorder`
-- Memory efficient, because only encoded video and audio are held in memory
-- Uses the macOS-provided shared content picker, which does **NOT** require the Screen Recording permission
-- Reasonable error handling
+- Memory efficient, since both video and audio are held in memory after encoding
+- Provides the system's shared content picker, which does **NOT** require the Screen Recording permission
+- Extensive panic-free error handling
 
 ## Requirements
 
@@ -35,16 +35,14 @@ use std::{fs::File, io::{BufWriter, Write}, time::Duration};
 use macos_instant_replay::{config::{ContentFilter, RecorderConfig}, nz_duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Let the user pick a screen or window (None if they cancel)
-    let Some(filter) = ContentFilter::pick()? else {
-        return Ok(());
-    };
+    // Let the user pick a screen or window
+    let filter = ContentFilter::pick()?;
 
-    let recorder = RecorderConfig::builder()
+    let config = RecorderConfig::builder()
         .filter(filter)
         .buffer_duration(nz_duration!(Duration::from_secs(30))) // keep the last 30 seconds
-        .build()
-        .start_recording_with(|error| eprintln!("recording failed: {error}"))?;
+        .build();
+    let recorder = config.start_recording_with(|error| eprintln!("recording failed: {error}"))?;
 
     std::thread::sleep(Duration::from_secs(10));
 
