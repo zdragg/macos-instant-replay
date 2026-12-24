@@ -6,6 +6,7 @@ pub(crate) mod shared;
 pub(crate) mod stream;
 pub(crate) mod writer;
 
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -17,6 +18,7 @@ use crate::recorder::writer::Unmuxed;
 use crate::recorder::{encoder::BufferQueue, stream::Stream};
 
 /// A recorder handle.
+#[derive(Debug)]
 pub struct Recorder {
     _stream: Stream, // kept alive here
     queue: Arc<Mutex<BufferQueue>>,
@@ -29,9 +31,7 @@ pub struct StartRecorderError(InnerStartRecorderError);
 #[derive(Debug, snafu::Snafu)]
 enum InnerStartRecorderError {
     #[snafu(transparent)]
-    UnsupportedOsVersion {
-        source: version::UnsupportedOSVersionError,
-    },
+    UnsupportedOsVersion { source: version::UnsupportedOSVersionError },
     #[snafu(context(false), display("failed to start stream"))]
     StartStream { source: stream::StartStreamError },
     #[snafu(context(false), display("failed to spawn encoder"))]

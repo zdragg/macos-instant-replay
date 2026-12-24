@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 #![warn(unnameable_types)]
+#![warn(missing_debug_implementations)]
 
 mod recorder;
 
@@ -14,9 +15,7 @@ pub mod config {
 
 pub mod error {
     pub use crate::recorder::StartRecorderError;
-    pub use crate::recorder::error_storage::{
-        GetRecordingError, RecordingError, RecordingErrorKind,
-    };
+    pub use crate::recorder::error_storage::{GetRecordingError, RecordingError, RecordingErrorKind};
     pub use crate::recorder::picker::{PickContentError, PickContentErrorKind};
     pub use crate::recorder::writer::MuxSampleError;
 }

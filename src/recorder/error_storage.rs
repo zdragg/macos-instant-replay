@@ -1,4 +1,5 @@
 use std::{
+    fmt::Debug,
     panic::AssertUnwindSafe,
     sync::{Arc, OnceLock},
 };
@@ -11,8 +12,9 @@ use crate::recorder::{
     writer::Unmuxed,
 };
 
-type Callback = Box<dyn FnOnce(Arc<RecordingError>) + Send + 'static>;
+struct Callback(Box<dyn FnOnce(Arc<RecordingError>) + Send + 'static>);
 
+#[derive(Debug)]
 pub(crate) struct ErrorStorage {
     error: OnceLock<Arc<RecordingError>>,
     callback: Mutex<Option<Callback>>,
@@ -22,7 +24,7 @@ impl ErrorStorage {
     pub(crate) fn new(callback: impl FnOnce(Arc<RecordingError>) + Send + 'static) -> Arc<Self> {
         Arc::new(Self {
             error: OnceLock::new(),
-            callback: Mutex::new(Some(Box::new(callback))),
+            callback: Mutex::new(Some(Callback(Box::new(callback)))),
         })
     }
 
@@ -33,12 +35,18 @@ impl ErrorStorage {
         if self.error.set(error.clone()).is_ok()
             && let Some(callback) = self.callback.lock().take()
         {
-            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| callback(error)));
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| (callback.0)(error)));
         };
     }
 
     pub(crate) fn get(&self) -> Option<Arc<RecordingError>> {
         self.error.get().cloned()
+    }
+}
+
+impl Debug for Callback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<closure>")
     }
 }
 

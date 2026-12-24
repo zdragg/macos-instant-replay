@@ -20,6 +20,7 @@ use macos_instant_replay::{
 enum Event {
     RecorderError(Arc<RecordingError>),
     GetRecording,
+    PrintDebug,
     Quit,
 }
 
@@ -73,6 +74,9 @@ fn main() -> color_eyre::Result<()> {
                     }
                     "q" => {
                         break;
+                    }
+                    "d" => {
+                        let _ = event_tx.send(Event::PrintDebug);
                     }
                     _ => {}
                 }
@@ -134,9 +138,8 @@ fn main() -> color_eyre::Result<()> {
                 }
                 break;
             }
-            Event::Quit => {
-                break;
-            }
+            Event::PrintDebug => println!("{:#?}", recorder),
+            Event::Quit => break,
         }
     }
 

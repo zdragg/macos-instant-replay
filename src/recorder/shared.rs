@@ -1,8 +1,7 @@
-use std::ops::Deref;
-
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
+use objc2_core_video::CVPixelBufferGetDataSize;
 use objc2_foundation::{NSError, ns_string};
 use snafu::OptionExt;
 
@@ -18,19 +17,27 @@ impl SyncCMSampleBuffer {
     pub(crate) fn new(buffer: CFRetained<CMSampleBuffer>, kind: SampleBufferKind) -> Self {
         Self { buffer, kind }
     }
+
+    pub(crate) fn size(&self) -> usize {
+        let block_buffer_size = unsafe { self.as_ref().total_sample_size() };
+        let image_buffer_size = match unsafe { self.as_ref().image_buffer() } {
+            Some(image_buffer) => CVPixelBufferGetDataSize(&image_buffer),
+            None => 0,
+        };
+        block_buffer_size + image_buffer_size
+    }
+}
+
+impl AsRef<CMSampleBuffer> for SyncCMSampleBuffer {
+    fn as_ref(&self) -> &CMSampleBuffer {
+        &self.buffer
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SampleBufferKind {
     Video,
     Audio,
-}
-
-impl Deref for SyncCMSampleBuffer {
-    type Target = CMSampleBuffer;
-    fn deref(&self) -> &Self::Target {
-        &self.buffer
-    }
 }
 
 // SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes
@@ -64,10 +71,7 @@ pub(crate) struct MissingIdentifierError {
     name: &'static str,
 }
 
-pub(crate) fn get_identifier_impl<T>(
-    identifier: Option<T>,
-    name: &'static str,
-) -> Result<T, MissingIdentifierError> {
+pub(crate) fn get_identifier_impl<T>(identifier: Option<T>, name: &'static str) -> Result<T, MissingIdentifierError> {
     identifier.context(MissingIdentifierSnafu { name })
 }
 

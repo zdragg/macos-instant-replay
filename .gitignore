@@ -1,4 +1,10 @@
-/target
+# rust
+target/
+Cargo.lock
+
+# macos
 .DS_Store
+
+# arbitrary
 examples/scratch.rs
 clip*.mp4

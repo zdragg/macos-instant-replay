@@ -1,26 +1,19 @@
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-    },
+    sync::{Arc, mpsc::Sender},
     time::Duration,
 };
 
 use block2::RcBlock;
-use objc2::{
-    AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
-};
+use objc2::{AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::Type;
 use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::CMSampleBuffer;
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorCode,
-    SCStreamOutput, SCStreamOutputType,
+    SCCaptureResolutionType, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorCode, SCStreamOutput,
+    SCStreamOutputType,
 };
 use snafu::ResultExt;
-use sync_wrapper::SyncWrapper;
 
 use crate::recorder::{
     ErrorStorage, StreamConfig,
@@ -39,17 +32,50 @@ pub(crate) enum StartStreamError {
     StartCaptureHandlerDropped,
 }
 
+#[derive(Debug)]
 pub(crate) struct Stream {
-    stream: SyncWrapper<SendSCStream>,
-    stream_output: Retained<StreamOutputHandler>,
+    stream: SyncSCStream,
+    _stream_output: Retained<StreamOutputHandler>,
     _stream_delegate: Retained<StreamDelegate>,
 }
 
-struct SendSCStream(Retained<SCStream>);
+#[derive(Debug)]
+struct SyncSCStream(Retained<SCStream>);
 
-// SAFETY: Apple moves SCStream across threads in order to reach the delegates,
-// so it should be fine to mark it Send.
-unsafe impl Send for SendSCStream {}
+// SAFETY: All exposed operations interact with the stream through
+// completion handlers, which are typically dispatched to async queues.
+unsafe impl Send for SyncSCStream {}
+unsafe impl Sync for SyncSCStream {}
+
+impl SyncSCStream {
+    fn start_capture(&self) -> Result<(), StartStreamError> {
+        let (start_tx, start_rx) = std::sync::mpsc::sync_channel(1);
+        unsafe {
+            self.0
+                .startCaptureWithCompletionHandler(Some(&RcBlock::new(move |error: *mut NSError| {
+                    let result = Retained::retain(error).map_or(Ok(()), Err);
+                    let _ = start_tx.send(result);
+                })))
+        };
+        start_rx
+            .recv()
+            .map_err(|_| StartCaptureHandlerDroppedSnafu.build())?
+            .context(StartCaptureSnafu)?;
+
+        Ok(())
+    }
+
+    fn stop_capture(&self) {
+        let (stop_tx, stop_rx) = std::sync::mpsc::sync_channel(1);
+        unsafe {
+            self.0
+                .stopCaptureWithCompletionHandler(Some(&RcBlock::new(move |_error: *mut NSError| {
+                    let _ = stop_tx.send(());
+                })));
+        }
+        let _ = stop_rx.recv_timeout(Duration::from_secs(5));
+    }
+}
 
 impl Stream {
     pub(crate) fn start(
@@ -100,23 +126,12 @@ impl Stream {
                 .context(AddStreamOutputSnafu)?;
         }
 
-        let (start_tx, start_rx) = std::sync::mpsc::sync_channel(1);
-        unsafe {
-            stream.startCaptureWithCompletionHandler(Some(&RcBlock::new(
-                move |error: *mut NSError| {
-                    let result = Retained::retain(error).map_or(Ok(()), Err);
-                    let _ = start_tx.send(result);
-                },
-            )))
-        };
-        start_rx
-            .recv()
-            .map_err(|_| StartCaptureHandlerDroppedSnafu.build())?
-            .context(StartCaptureSnafu)?;
+        let stream = SyncSCStream(stream);
+        stream.start_capture()?;
 
         Ok(Self {
-            stream: SyncWrapper::new(SendSCStream(stream)),
-            stream_output,
+            stream,
+            _stream_output: stream_output,
             _stream_delegate: stream_delegate,
         })
     }
@@ -124,37 +139,19 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if self
-            .stream_output
-            .ivars()
-            .stopped
-            .swap(true, Ordering::Relaxed)
-        {
-            return;
-        }
-        let (stop_tx, stop_rx) = std::sync::mpsc::sync_channel(1);
-        unsafe {
-            self.stream
-                .get_mut()
-                .0
-                .stopCaptureWithCompletionHandler(Some(&RcBlock::new(
-                    move |_error: *mut NSError| {
-                        let _ = stop_tx.send(());
-                    },
-                )));
-        }
-        let _ = stop_rx.recv_timeout(Duration::from_secs(5));
+        self.stream.stop_capture();
     }
 }
 
+#[derive(Debug)]
 struct StreamOutputHandlerIVars {
     raw_tx: Sender<SyncCMSampleBuffer>,
-    stopped: AtomicBool,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[ivars = StreamOutputHandlerIVars]
+    #[derive(Debug)]
     struct StreamOutputHandler;
 
     unsafe impl NSObjectProtocol for StreamOutputHandler {}
@@ -174,17 +171,11 @@ define_class!(
 
 impl StreamOutputHandler {
     fn new(raw_tx: Sender<SyncCMSampleBuffer>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars {
-            raw_tx,
-            stopped: AtomicBool::new(false),
-        });
+        let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { raw_tx });
         unsafe { msg_send![super(this), init] }
     }
 
     fn handle_buffer(&self, stream: &SCStream, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {
-        if self.ivars().stopped.load(Ordering::Relaxed) {
-            return;
-        }
         let kind = match kind {
             SCStreamOutputType::Screen => SampleBufferKind::Video,
             SCStreamOutputType::Audio => SampleBufferKind::Audio,
@@ -197,13 +188,18 @@ impl StreamOutputHandler {
             .is_err()
         {
             // the receiver in encoder has dropped, encoder has errored
-            if !self.ivars().stopped.swap(true, Ordering::Relaxed) {
-                unsafe { stream.stopCaptureWithCompletionHandler(None) };
-            }
+            let (stop_tx, stop_rx) = std::sync::mpsc::sync_channel(1);
+            unsafe {
+                stream.stopCaptureWithCompletionHandler(Some(&RcBlock::new(move |_| {
+                    let _ = stop_tx.send(());
+                })))
+            };
+            let _ = stop_rx.recv();
         }
     }
 }
 
+#[derive(Debug)]
 struct StreamDelegateIVars {
     error: Arc<ErrorStorage>,
 }
@@ -211,6 +207,7 @@ struct StreamDelegateIVars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[ivars = StreamDelegateIVars]
+    #[derive(Debug)]
     struct StreamDelegate;
 
     unsafe impl NSObjectProtocol for StreamDelegate {}

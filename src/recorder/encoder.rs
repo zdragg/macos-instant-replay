@@ -3,6 +3,7 @@ pub(crate) mod video;
 
 use std::{
     collections::VecDeque,
+    fmt::Debug,
     sync::{Arc, mpsc::Receiver},
 };
 
@@ -66,13 +67,13 @@ pub(crate) fn spawn(
                     }
                     match buffer.kind {
                         SampleBufferKind::Audio => {
-                            if let Err(e) = audio_encoder.append(&buffer) {
+                            if let Err(e) = audio_encoder.append(&buffer.as_ref()) {
                                 error.set(e);
                                 return;
                             }
                         }
                         SampleBufferKind::Video => {
-                            if let Err(e) = video_encoder.append(&buffer) {
+                            if let Err(e) = video_encoder.append(&buffer.as_ref()) {
                                 error.set(e);
                                 return;
                             }
@@ -83,32 +84,28 @@ pub(crate) fn spawn(
             }
         })?;
 
-    video_rx
-        .recv()
-        .map_err(|_| SpawnVideoHandlerDroppedSnafu.build())??;
+    video_rx.recv().map_err(|_| SpawnVideoHandlerDroppedSnafu.build())??;
 
     Ok(queue)
 }
 
 pub(crate) struct BufferQueue {
     // how long video should be kept for, in seconds
-    duration: f64,
+    max_duration: f64,
     // (pts, is_keyframe, buffer)
     buffers: VecDeque<(f64, bool, SyncCMSampleBuffer)>,
 }
 
 impl BufferQueue {
-    fn new(duration: f64) -> Self {
+    fn new(max_duration: f64) -> Self {
         Self {
-            duration,
+            max_duration,
             buffers: VecDeque::new(),
         }
     }
 
     fn push(&mut self, buffer: SyncCMSampleBuffer) -> Result<(), CheckKeyframeError> {
-        let CMTime {
-            value, timescale, ..
-        } = unsafe { buffer.presentation_time_stamp() };
+        let CMTime { value, timescale, .. } = unsafe { buffer.as_ref().presentation_time_stamp() };
         let latest_pts = value as f64 / timescale as f64;
         let is_keyframe = is_keyframe(&buffer)?;
 
@@ -120,7 +117,7 @@ impl BufferQueue {
                 // buffer must begin with a keyframe
                 continue;
             }
-            if (latest_pts - *pts) > self.duration {
+            if (latest_pts - *pts) > self.max_duration {
                 drop_all_before = i;
             } else {
                 break;
@@ -135,11 +132,7 @@ impl BufferQueue {
         Ok(())
     }
     pub(crate) fn get(&self) -> Option<Unmuxed> {
-        let buffers: Vec<_> = self
-            .buffers
-            .iter()
-            .map(|(_, _, buf)| buf.to_owned())
-            .collect();
+        let buffers: Vec<_> = self.buffers.iter().map(|(_, _, buf)| buf.to_owned()).collect();
         let buffers = NonEmpty::<Vec<_>>::new(buffers).ok()?;
         Some(Unmuxed { buffers })
     }
@@ -159,7 +152,7 @@ pub(crate) fn is_keyframe(buffer: &SyncCMSampleBuffer) -> Result<bool, CheckKeyf
         return Ok(false);
     }
 
-    let Some(attachments) = (unsafe { buffer.sample_attachments_array(false) }) else {
+    let Some(attachments) = (unsafe { buffer.as_ref().sample_attachments_array(false) }) else {
         // no attachments -> no NotSync -> Sync -> is keyframe
         return Ok(true);
     };
@@ -179,5 +172,20 @@ pub(crate) fn is_keyframe(buffer: &SyncCMSampleBuffer) -> Result<bool, CheckKeyf
         }
         // No NotSync -> Sync -> is keyframe
         None => Ok(true),
+    }
+}
+
+impl Debug for BufferQueue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let size: usize = self.buffers.iter().map(|(_, _, buf)| buf.size()).sum();
+        let first_pts = self.buffers.front().map(|(pts, _, _)| *pts);
+        let last_pts = self.buffers.back().map(|(pts, _, _)| *pts);
+        f.debug_struct("BufferQueue")
+            .field("max_duration", &self.max_duration)
+            .field("buffers", &self.buffers.len())
+            .field("size", &size)
+            .field("first_pts_secs", &first_pts)
+            .field("last_pts_secs", &last_pts)
+            .finish()
     }
 }

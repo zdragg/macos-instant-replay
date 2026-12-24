@@ -7,13 +7,10 @@ use std::{
 
 use block2::RcBlock;
 use nunny::NonEmpty;
-use objc2::{
-    AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
-};
+use objc2::{AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_av_foundation::{
-    AVAssetSegmentType, AVAssetWriter, AVAssetWriterDelegate, AVAssetWriterInput,
-    AVAssetWriterStatus, AVFileTypeMPEG4, AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeAudio,
-    AVMediaTypeVideo,
+    AVAssetSegmentType, AVAssetWriter, AVAssetWriterDelegate, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4,
+    AVFileTypeProfileMPEG4AppleHLS, AVMediaTypeAudio, AVMediaTypeVideo,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{CMSampleBuffer, CMTime, kCMTimeIndefinite, kCMTimeZero};
@@ -24,9 +21,7 @@ use once_cell::unsync::OnceCell;
 use parking_lot::Mutex;
 use snafu::{IntoError, OptionExt};
 
-use crate::recorder::shared::{
-    self, MissingIdentifierError, SampleBufferKind, StatusError, SyncCMSampleBuffer,
-};
+use crate::recorder::shared::{self, MissingIdentifierError, SampleBufferKind, StatusError, SyncCMSampleBuffer};
 
 type Result<T> = std::result::Result<T, MuxSampleError>;
 
@@ -66,20 +61,9 @@ enum InnerMuxSampleError {
     FinishWritingHandlerDropped,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Unmuxed {
     pub(crate) buffers: NonEmpty<Vec<SyncCMSampleBuffer>>,
-}
-
-#[derive(Clone)]
-pub struct Muxed {
-    data: NonEmpty<Vec<SegmentData>>,
-}
-
-impl Muxed {
-    pub fn get(&self) -> impl ExactSizeIterator<Item = &[u8]> {
-        self.data.iter().map(SegmentData::deref)
-    }
 }
 
 impl Unmuxed {
@@ -104,8 +88,7 @@ impl Unmuxed {
         let writer_output = WriterOutput::new(segments.clone());
 
         let (video_input_cell, audio_input_cell) = (OnceCell::new(), OnceCell::new());
-        let input_and_buffers =
-            InputAndBuffers::new(&video_input_cell, &audio_input_cell, self.buffers)?;
+        let input_and_buffers = InputAndBuffers::new(&video_input_cell, &audio_input_cell, self.buffers)?;
 
         unsafe {
             if let Some(video_input) = video_input_cell.get() {
@@ -115,9 +98,7 @@ impl Unmuxed {
                 writer.addInput(audio_input);
             }
 
-            writer.setOutputFileTypeProfile(Some(shared::get_identifier!(
-                AVFileTypeProfileMPEG4AppleHLS
-            )?));
+            writer.setOutputFileTypeProfile(Some(shared::get_identifier!(AVFileTypeProfileMPEG4AppleHLS)?));
             writer.setPreferredOutputSegmentInterval(kCMTimeIndefinite);
             writer.setDelegate(Some(ProtocolObject::from_ref(&*writer_output)));
 
@@ -137,9 +118,7 @@ impl Unmuxed {
                 let _ = finish_tx.send(());
             }))
         };
-        finish_rx
-            .recv()
-            .map_err(|_| FinishWritingHandlerDroppedSnafu.build())?;
+        finish_rx.recv().map_err(|_| FinishWritingHandlerDroppedSnafu.build())?;
 
         if unsafe { writer.status() } == AVAssetWriterStatus::Failed {
             return Err(FinishWritingSnafu
@@ -147,9 +126,42 @@ impl Unmuxed {
                 .into());
         }
 
-        Ok(Muxed {
-            data: segments.get()?,
-        })
+        Ok(Muxed { data: segments.get()? })
+    }
+}
+
+impl Debug for Unmuxed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let size: usize = self.buffers.iter().map(|buf| buf.size()).sum();
+        let first_pts = self.buffers.first().size();
+        let last_pts = self.buffers.last().size();
+        f.debug_struct("Unmuxed")
+            .field("buffers", &self.buffers.len())
+            .field("size", &size)
+            .field("first_pts_secs", &first_pts)
+            .field("last_pts_secs", &last_pts)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub struct Muxed {
+    data: NonEmpty<Vec<SegmentData>>,
+}
+
+impl Muxed {
+    pub fn get(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+        self.data.iter().map(SegmentData::deref)
+    }
+}
+
+impl Debug for Muxed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let size: usize = self.data.iter().map(|data| data.size()).sum();
+        f.debug_struct("Muxed")
+            .field("size", &size)
+            .field("segments", &self.data.len())
+            .finish()
     }
 }
 
@@ -162,11 +174,11 @@ impl<'a> InputAndBuffers<'a> {
         buffers: NonEmpty<Vec<SyncCMSampleBuffer>>,
     ) -> Result<InputAndBuffers<'a>> {
         // Find earliest video pts (or earliest audio pts if no video buffers)
-        let earliest_pts_overall = unsafe { buffers.first().presentation_time_stamp() };
+        let earliest_pts_overall = unsafe { buffers.first().as_ref().presentation_time_stamp() };
         let earliest_pts_video = buffers
             .iter()
             .filter(|buffer| buffer.kind == SampleBufferKind::Video)
-            .map(|buffer| unsafe { buffer.presentation_time_stamp() })
+            .map(|buffer| unsafe { buffer.as_ref().presentation_time_stamp() })
             .reduce(|min, this| unsafe { min.minimum(this) })
             .unwrap_or(earliest_pts_overall);
         let buffers = buffers.into_vec();
@@ -174,7 +186,7 @@ impl<'a> InputAndBuffers<'a> {
         let mut input_and_buffers = Vec::with_capacity(buffers.len());
         for buffer in buffers {
             // Rebase timestamps, make sure the first frame starts with video
-            let Some(rebased_buffer) = Self::rebase_timestamp(&buffer, earliest_pts_video)?
+            let Some(rebased_buffer) = Self::rebase_timestamp(&buffer.as_ref(), earliest_pts_video)?
                 .map(|new_buffer| SyncCMSampleBuffer::new(new_buffer, buffer.kind))
             else {
                 continue; // audio buffer with pts before first video pts
@@ -196,7 +208,7 @@ impl<'a> InputAndBuffers<'a> {
 
     fn init_input(buffer: &SyncCMSampleBuffer) -> Result<Retained<AVAssetWriterInput>> {
         let format_description =
-            unsafe { buffer.format_description() }.context(GetCMFormatDescriptionSnafu)?;
+            unsafe { buffer.as_ref().format_description() }.context(GetCMFormatDescriptionSnafu)?;
         let media_type = match buffer.kind {
             SampleBufferKind::Video => unsafe { shared::get_identifier!(AVMediaTypeVideo) }?,
             SampleBufferKind::Audio => unsafe { shared::get_identifier!(AVMediaTypeAudio) }?,
@@ -212,27 +224,18 @@ impl<'a> InputAndBuffers<'a> {
         Ok(input)
     }
 
-    fn rebase_timestamp(
-        buffer: &CMSampleBuffer,
-        offset: CMTime,
-    ) -> Result<Option<CFRetained<CMSampleBuffer>>> {
+    fn rebase_timestamp(buffer: &CMSampleBuffer, offset: CMTime) -> Result<Option<CFRetained<CMSampleBuffer>>> {
         if unsafe { buffer.presentation_time_stamp().compare(offset) < 0 } {
             return Ok(None);
         }
 
         let mut array_entries_needed = 0;
-        let status = unsafe {
-            buffer.sample_timing_info_array(0, std::ptr::null_mut(), &mut array_entries_needed)
-        };
+        let status = unsafe { buffer.sample_timing_info_array(0, std::ptr::null_mut(), &mut array_entries_needed) };
         StatusError::check("CMSampleBufferGetSampleInfoTimingArray", status)?;
 
         let mut timing_array = Vec::with_capacity(array_entries_needed as usize);
         let status = unsafe {
-            buffer.sample_timing_info_array(
-                array_entries_needed,
-                timing_array.as_mut_ptr(),
-                std::ptr::null_mut(),
-            )
+            buffer.sample_timing_info_array(array_entries_needed, timing_array.as_mut_ptr(), std::ptr::null_mut())
         };
         StatusError::check("CMSampleBufferGetSampleInfoTimingArray", status)?;
         unsafe { timing_array.set_len(array_entries_needed as usize) };
@@ -257,11 +260,8 @@ impl<'a> InputAndBuffers<'a> {
         StatusError::check("CMSampleBufferCreateCopyWithNewTiming", status)?;
 
         // create rule
-        let copied_sample_buffer = unsafe {
-            CFRetained::from_raw(
-                NonNull::new(sample_buffer_ptr).context(CreateCopiedCMSampleBufferSnafu)?,
-            )
-        };
+        let copied_sample_buffer =
+            unsafe { CFRetained::from_raw(NonNull::new(sample_buffer_ptr).context(CreateCopiedCMSampleBufferSnafu)?) };
         Ok(Some(copied_sample_buffer))
     }
 
@@ -270,7 +270,7 @@ impl<'a> InputAndBuffers<'a> {
             while unsafe { !input.isReadyForMoreMediaData() } {
                 std::hint::spin_loop();
             }
-            if unsafe { !input.appendSampleBuffer(&buffer) } {
+            if unsafe { !input.appendSampleBuffer(&buffer.as_ref()) } {
                 return Err(AppendSampleBufferSnafu
                     .into_error(unsafe { writer.error() }.unwrap_or_else(shared::missing_error))
                     .into());
@@ -287,11 +287,9 @@ struct SegmentData(Retained<NSData>);
 unsafe impl Send for SegmentData {}
 unsafe impl Sync for SegmentData {}
 
-impl Deref for SegmentData {
-    type Target = [u8];
-    fn deref(&self) -> &Self::Target {
-        // SAFETY: Segment data is probably immutable.
-        unsafe { self.0.as_bytes_unchecked() }
+impl SegmentData {
+    fn size(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -319,19 +317,17 @@ impl Segments {
 
     fn get(&self) -> Result<NonEmpty<Vec<SegmentData>>> {
         // At least one buffer existed, so this shouldn't be empty
-        let mut vec = NonEmpty::<Vec<_>>::of(
-            self.init_segment
-                .get()
-                .context(GetWriterOutputSnafu)?
-                .to_owned(),
-        );
-        vec.extend(
-            self.separable_segments
-                .lock()
-                .iter()
-                .map(|data| data.to_owned()),
-        );
+        let mut vec = NonEmpty::<Vec<_>>::of(self.init_segment.get().context(GetWriterOutputSnafu)?.to_owned());
+        vec.extend(self.separable_segments.lock().iter().map(|data| data.to_owned()));
         Ok(vec)
+    }
+}
+
+impl Deref for SegmentData {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: Segment data is probably immutable.
+        unsafe { self.0.as_bytes_unchecked() }
     }
 }
 
@@ -348,12 +344,7 @@ define_class!(
 
     unsafe impl AVAssetWriterDelegate for WriterOutput {
         #[unsafe(method(assetWriter:didOutputSegmentData:segmentType:))]
-        fn did_output(
-            &self,
-            writer: &AVAssetWriter,
-            segment_data: &NSData,
-            segment_type: AVAssetSegmentType,
-        ) {
+        fn did_output(&self, writer: &AVAssetWriter, segment_data: &NSData, segment_type: AVAssetSegmentType) {
             self.handle_output(segment_data, segment_type);
         }
     }

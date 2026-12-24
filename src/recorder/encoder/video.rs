@@ -3,9 +3,8 @@ use std::{os::raw::c_void, ptr::NonNull, sync::Arc};
 use objc2_core_foundation::{CFBoolean, CFNumber, CFRetained};
 use objc2_core_media::{CMSampleBuffer, kCMTimeInvalid};
 use objc2_video_toolbox::{
-    VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
-    kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AllowOpenGOP,
-    kVTCompressionPropertyKey_AverageBitRate,
+    VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty, kVTCompressionPropertyKey_AllowFrameReordering,
+    kVTCompressionPropertyKey_AllowOpenGOP, kVTCompressionPropertyKey_AverageBitRate,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, kVTCompressionPropertyKey_RealTime,
 };
 use parking_lot::Mutex;
@@ -62,11 +61,8 @@ impl VideoEncoder {
             )
         };
         StatusError::check("VTCompressionSessionCreate", status)?;
-        let session = unsafe {
-            CFRetained::from_raw(
-                NonNull::new(session_ptr).context(CreateVTCompressionSessionSnafu)?,
-            )
-        };
+        let session =
+            unsafe { CFRetained::from_raw(NonNull::new(session_ptr).context(CreateVTCompressionSessionSnafu)?) };
 
         let encoder = VideoEncoder {
             session,
@@ -126,10 +122,7 @@ pub(crate) enum AppendVideoBufferError {
     #[snafu(transparent)]
     Status { source: StatusError },
 
-    #[snafu(
-        context(false),
-        display("failed to check whether a buffer was a keyframe")
-    )]
+    #[snafu(context(false), display("failed to check whether a buffer was a keyframe"))]
     CheckKeyframe { source: CheckKeyframeError },
 
     #[snafu(display("failed to get CVImageBuffer from CMSampleBuffer"))]

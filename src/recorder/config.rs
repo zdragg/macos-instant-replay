@@ -1,9 +1,7 @@
 use std::{num::NonZeroU16, sync::Arc, time::Duration};
 
 use bon::Builder;
-use objc2_core_media::{
-    CMTime, CMTimeFlags, CMVideoCodecType, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
-};
+use objc2_core_media::{CMTime, CMTimeFlags, CMVideoCodecType, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC};
 
 use crate::{
     Recorder,
@@ -191,11 +189,7 @@ impl RecorderConfig {
     /// Returns a handle to manage the recording.
     pub fn start_recording(&self) -> Result<Recorder, StartRecorderError> {
         let (width, height) = self.resolution();
-        Recorder::start(
-            self.stream(width, height),
-            self.encoder(width, height),
-            |_| {},
-        )
+        Recorder::start(self.stream(width, height), self.encoder(width, height), |_| {})
     }
 
     /// Starts a recording with this config and an error handler.
@@ -208,10 +202,6 @@ impl RecorderConfig {
         error_callback: impl Fn(Arc<RecordingError>) + Send + 'static,
     ) -> Result<Recorder, StartRecorderError> {
         let (width, height) = self.resolution();
-        Recorder::start(
-            self.stream(width, height),
-            self.encoder(width, height),
-            error_callback,
-        )
+        Recorder::start(self.stream(width, height), self.encoder(width, height), error_callback)
     }
 }
