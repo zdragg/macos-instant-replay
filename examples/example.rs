@@ -42,7 +42,7 @@ fn main() -> color_eyre::Result<()> {
     let config = RecorderConfig::builder()
         // REQUIRED
         .filter(filter)
-        .buffer_duration(NonZeroDuration::from_secs::<30>()) // keeps the last 30 seconds
+        .buffer_duration(NonZeroDuration::from_secs::<10>()) // keeps the last 30 seconds
         // OPTIONAL
         .width(1920) // output resolution, content is stretched to fit
         .height(1080) // if unset, uses original resolution
@@ -118,7 +118,8 @@ fn main() -> color_eyre::Result<()> {
                     println!("user stopped the stream, saving clip and exiting");
                     "clip_before_stop.mp4"
                 } else {
-                    eprintln!("recorder broke: {}", snafu::Report::from_error(e));
+                    eprintln!("recorder broke, error chain:");
+                    eprintln!("{:?}", color_eyre::Report::new(e));
                     "clip_before_error.mp4"
                 };
 

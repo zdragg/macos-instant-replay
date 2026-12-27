@@ -80,7 +80,7 @@ impl SyncSCStream {
 impl Stream {
     pub(crate) fn start(
         config: StreamConfig,
-        raw_tx: Sender<SyncCMSampleBuffer>,
+        raw_tx: Sender<(SyncCMSampleBuffer, SampleBufferKind)>,
         error: Arc<ErrorStorage>,
     ) -> Result<Self, StartStreamError> {
         let stream_config = unsafe { SCStreamConfiguration::new() };
@@ -145,7 +145,7 @@ impl Drop for Stream {
 
 #[derive(Debug)]
 struct StreamOutputHandlerIVars {
-    raw_tx: Sender<SyncCMSampleBuffer>,
+    raw_tx: Sender<(SyncCMSampleBuffer, SampleBufferKind)>,
 }
 
 define_class!(
@@ -170,7 +170,7 @@ define_class!(
 );
 
 impl StreamOutputHandler {
-    fn new(raw_tx: Sender<SyncCMSampleBuffer>) -> Retained<Self> {
+    fn new(raw_tx: Sender<(SyncCMSampleBuffer, SampleBufferKind)>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(StreamOutputHandlerIVars { raw_tx });
         unsafe { msg_send![super(this), init] }
     }
@@ -184,7 +184,7 @@ impl StreamOutputHandler {
         if self
             .ivars()
             .raw_tx
-            .send(SyncCMSampleBuffer::new(Type::retain(buffer), kind))
+            .send((SyncCMSampleBuffer(Type::retain(buffer)), kind))
             .is_err()
         {
             // the receiver in encoder has dropped, encoder has errored

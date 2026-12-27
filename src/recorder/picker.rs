@@ -1,12 +1,10 @@
 use std::{ops::Deref, sync::OnceLock};
 
-use objc2::{
-    AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
-};
+use objc2::{AnyThread, DefinedClass, Message, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
-    SCContentSharingPickerMode, SCContentSharingPickerObserver, SCStream,
+    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration, SCContentSharingPickerMode,
+    SCContentSharingPickerObserver, SCStream,
 };
 
 use crate::recorder::version;
@@ -17,9 +15,7 @@ pub struct PickContentError(InnerPickContentError);
 #[derive(Debug, snafu::Snafu)]
 enum InnerPickContentError {
     #[snafu(transparent)]
-    UnsupportedOsVersion {
-        source: version::UnsupportedOSVersionError,
-    },
+    UnsupportedOsVersion { source: version::UnsupportedOSVersionError },
 
     #[snafu(display("user cancelled content selection"))]
     UserCancelled,
@@ -90,7 +86,7 @@ impl ContentFilter {
         let filter = match observer.ivars().filter.wait() {
             PickResult::Picked(filter) => Ok(filter.to_owned()),
             PickResult::Failed(error) => Err(error.to_owned().into()),
-            PickResult::Cancelled => Err(UserCancelledSnafu.build()),
+            PickResult::Cancelled => UserCancelledSnafu.fail(),
         };
 
         unsafe {
@@ -149,12 +145,7 @@ define_class!(
 
         /// Tells the observer that a sharing picker updated the content filter for a stream.
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
-        fn did_update(
-            &self,
-            _picker: &SCContentSharingPicker,
-            filter: &SCContentFilter,
-            _stream: Option<&SCStream>,
-        ) {
+        fn did_update(&self, _picker: &SCContentSharingPicker, filter: &SCContentFilter, _stream: Option<&SCStream>) {
             self.ivars().handle_update(filter);
         }
 

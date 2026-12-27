@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use objc2_core_media::CMClock;
 use parking_lot::Mutex;
 
 use crate::recorder::{
@@ -16,7 +17,8 @@ struct Callback(Box<dyn FnOnce(Arc<RecordingError>) + Send + 'static>);
 
 #[derive(Debug)]
 pub(crate) struct ErrorStorage {
-    error: OnceLock<Arc<RecordingError>>,
+    // error, error_at (seconds)
+    error: OnceLock<(Arc<RecordingError>, f64)>,
     callback: Mutex<Option<Callback>>,
 }
 
@@ -32,14 +34,15 @@ impl ErrorStorage {
     pub(crate) fn set(&self, error: impl Into<InnerRecordingError>) {
         let error = Arc::new(RecordingError(error.into()));
 
-        if self.error.set(error.clone()).is_ok()
+        let now = unsafe { CMClock::host_time_clock().time().seconds() };
+        if self.error.set((error.clone(), now)).is_ok()
             && let Some(callback) = self.callback.lock().take()
         {
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| (callback.0)(error)));
         };
     }
 
-    pub(crate) fn get(&self) -> Option<Arc<RecordingError>> {
+    pub(crate) fn get(&self) -> Option<(Arc<RecordingError>, f64)> {
         self.error.get().cloned()
     }
 }

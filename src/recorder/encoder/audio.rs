@@ -9,17 +9,16 @@ use objc2_avf_audio::{
 use objc2_core_audio_types::kAudioFormatMPEG4AAC;
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    CMAudioFormatDescription, CMAudioFormatDescriptionCreate,
-    CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMSampleBuffer, CMTime,
-    CMTimeFlags, CMTimeRoundingMethod,
+    CMAudioFormatDescription, CMAudioFormatDescriptionCreate, CMAudioSampleBufferCreateReadyWithPacketDescriptions,
+    CMBlockBuffer, CMSampleBuffer, CMTime, CMTimeFlags, CMTimeRoundingMethod,
 };
 use objc2_foundation::{NSError, NSMutableCopying, NSNumber};
 use parking_lot::Mutex;
 use snafu::OptionExt;
 
 use crate::recorder::{
-    encoder::{BufferQueue, CheckKeyframeError},
-    shared::{self, MissingIdentifierError, SampleBufferKind, StatusError, SyncCMSampleBuffer},
+    encoder::BufferQueue,
+    shared::{self, MissingIdentifierError, StatusError, SyncCMSampleBuffer},
 };
 
 #[derive(Debug, snafu::Snafu)]
@@ -29,9 +28,6 @@ pub(crate) enum AppendAudioBufferError {
 
     #[snafu(transparent)]
     MissingIdentifier { source: MissingIdentifierError },
-
-    #[snafu(transparent)]
-    CheckKeyframe { source: CheckKeyframeError },
 
     #[snafu(display("AVAudioConverter failed to convert audio"))]
     ConvertAudioFailed { source: Retained<NSError> },
@@ -71,7 +67,8 @@ impl AudioEncoder {
         Self { queue, state: None }
     }
 
-    pub(crate) fn append(&mut self, buffer: &CMSampleBuffer) -> Result<(), AppendAudioBufferError> {
+    pub(crate) fn append(&mut self, buffer: SyncCMSampleBuffer) -> Result<(), AppendAudioBufferError> {
+        let buffer = &buffer.0;
         let EncoderState {
             converter,
             input_buffer,
@@ -100,9 +97,7 @@ impl AudioEncoder {
         let maybe_ptr = Cell::new(Some(input_buffer_ptr));
 
         let input_block = RcBlock::new(
-            move |_packet_count: u32,
-                  out_status: NonNull<AVAudioConverterInputStatus>|
-                  -> *mut AVAudioBuffer {
+            move |_packet_count: u32, out_status: NonNull<AVAudioConverterInputStatus>| -> *mut AVAudioBuffer {
                 match maybe_ptr.take() {
                     Some(ptr) => {
                         // SAFETY: destination is designed to be written to
@@ -162,13 +157,10 @@ impl AudioEncoder {
             )
         };
         StatusError::check("CMBlockBufferCreateWithMemoryBlock", status)?;
-        let block_buffer = unsafe {
-            CFRetained::from_raw(NonNull::new(block_buffer_ptr).context(CreateCMBlockBufferSnafu)?)
-        };
+        let block_buffer =
+            unsafe { CFRetained::from_raw(NonNull::new(block_buffer_ptr).context(CreateCMBlockBufferSnafu)?) };
 
-        let status = unsafe {
-            CMBlockBuffer::replace_data_bytes(output_buffer.data(), &block_buffer, 0, byte_length)
-        };
+        let status = unsafe { CMBlockBuffer::replace_data_bytes(output_buffer.data(), &block_buffer, 0, byte_length) };
         StatusError::check("CMBlockBufferReplaceDataBytes", status)?;
 
         let next = CMTime {
@@ -191,20 +183,11 @@ impl AudioEncoder {
                 NonNull::from_mut(&mut sample_buffer_ptr),
             )
         };
-        StatusError::check(
-            "CMAudioSampleBufferCreateReadyWithPacketDescriptions",
-            status,
-        )?;
-        let sample_buffer = unsafe {
-            CFRetained::from_raw(
-                NonNull::new(sample_buffer_ptr).context(CreateCMAudioSampleBufferSnafu)?,
-            )
-        };
+        StatusError::check("CMAudioSampleBufferCreateReadyWithPacketDescriptions", status)?;
+        let sample_buffer =
+            unsafe { CFRetained::from_raw(NonNull::new(sample_buffer_ptr).context(CreateCMAudioSampleBufferSnafu)?) };
 
-        self.queue.lock().push(SyncCMSampleBuffer::new(
-            sample_buffer,
-            SampleBufferKind::Audio,
-        ))?;
+        self.queue.lock().push_audio(SyncCMSampleBuffer(sample_buffer));
 
         Ok(())
     }
@@ -223,11 +206,7 @@ impl EncoderState {
         let (input_format, output_format) = Self::av_audio_formats(buffer)?;
 
         let converter = unsafe {
-            AVAudioConverter::initFromFormat_toFormat(
-                AVAudioConverter::alloc(),
-                &input_format,
-                &output_format,
-            )
+            AVAudioConverter::initFromFormat_toFormat(AVAudioConverter::alloc(), &input_format, &output_format)
         }
         .context(InitAVAudioConverterSnafu)?;
 
@@ -252,8 +231,7 @@ impl EncoderState {
                 converter.maximumOutputPacketSize(),
             )
         };
-        let output_format_description =
-            Self::output_format_description(&output_format, &converter)?;
+        let output_format_description = Self::output_format_description(&output_format, &converter)?;
         let pts_counter = Self::pts_counter(buffer, &converter);
 
         Ok(EncoderState {
@@ -273,10 +251,7 @@ impl EncoderState {
             unsafe { buffer.format_description() }.context(GetInputCMFormatDescriptionSnafu)?;
         let input_format = unsafe {
             // deprecated
-            AVAudioFormat::initWithCMAudioFormatDescription(
-                AVAudioFormat::alloc(),
-                &input_format_description,
-            )
+            AVAudioFormat::initWithCMAudioFormatDescription(AVAudioFormat::alloc(), &input_format_description)
         };
 
         let settings_copy = unsafe { input_format.settings() }.mutableCopy();
@@ -284,9 +259,8 @@ impl EncoderState {
             unsafe { shared::get_identifier!(AVFormatIDKey) }?,
             &NSNumber::new_u32(kAudioFormatMPEG4AAC),
         );
-        let output_format =
-            unsafe { AVAudioFormat::initWithSettings(AVAudioFormat::alloc(), &settings_copy) }
-                .context(InitAVAudioFormatSnafu)?;
+        let output_format = unsafe { AVAudioFormat::initWithSettings(AVAudioFormat::alloc(), &settings_copy) }
+            .context(InitAVAudioFormatSnafu)?;
 
         Ok((input_format, output_format))
     }
@@ -319,8 +293,7 @@ impl EncoderState {
 
         Ok(unsafe {
             CFRetained::from_raw(
-                NonNull::new(format_description_ptr.cast_mut())
-                    .context(CreateOutputCMAudioFormatDescriptionSnafu)?,
+                NonNull::new(format_description_ptr.cast_mut()).context(CreateOutputCMAudioFormatDescriptionSnafu)?,
             )
         })
     }
@@ -329,10 +302,7 @@ impl EncoderState {
         let value = unsafe {
             buffer
                 .presentation_time_stamp()
-                .convert_scale(
-                    shared::AUDIO_SAMPLE_RATE as i32,
-                    CMTimeRoundingMethod::Default,
-                )
+                .convert_scale(shared::AUDIO_SAMPLE_RATE as i32, CMTimeRoundingMethod::Default)
                 .value
         };
         value - unsafe { converter.primeInfo() }.leadingFrames as i64

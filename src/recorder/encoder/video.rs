@@ -14,7 +14,7 @@ use crate::recorder::{
     ErrorStorage,
     config::EncoderConfig,
     encoder::{BufferQueue, CheckKeyframeError},
-    shared::{SampleBufferKind, StatusError, SyncCMSampleBuffer},
+    shared::{StatusError, SyncCMSampleBuffer},
 };
 
 #[derive(Debug, snafu::Snafu)]
@@ -124,9 +124,29 @@ pub(crate) enum AppendVideoBufferError {
 
     #[snafu(context(false), display("failed to check whether a buffer was a keyframe"))]
     CheckKeyframe { source: CheckKeyframeError },
+}
 
-    #[snafu(display("failed to get CVImageBuffer from CMSampleBuffer"))]
-    GetCVImageBuffer,
+impl VideoEncoder {
+    pub(crate) fn append(&self, buffer: SyncCMSampleBuffer) -> Result<(), AppendVideoBufferError> {
+        let buffer = &buffer.0;
+        let Some(cv_buffer) = (unsafe { buffer.image_buffer() }) else {
+            return Ok(());
+        };
+
+        let status = unsafe {
+            self.session.encode_frame(
+                &cv_buffer,
+                buffer.presentation_time_stamp(),
+                buffer.duration(),
+                None,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        StatusError::check("VTCompressionSessionEncodeFrame", status)?;
+
+        Ok(())
+    }
 }
 
 unsafe extern "C-unwind" fn on_encoded(
@@ -155,30 +175,8 @@ fn handle_encoded(
             return Ok(());
         }
     };
-    queue
-        .lock()
-        .push(SyncCMSampleBuffer::new(buffer, SampleBufferKind::Video))?;
+    queue.lock().push_video(SyncCMSampleBuffer(buffer))?;
     Ok(())
-}
-
-impl VideoEncoder {
-    pub(crate) fn append(&self, buffer: &CMSampleBuffer) -> Result<(), AppendVideoBufferError> {
-        let cv_buffer = unsafe { buffer.image_buffer() }.context(GetCVImageBufferSnafu)?;
-
-        let status = unsafe {
-            self.session.encode_frame(
-                &cv_buffer,
-                buffer.presentation_time_stamp(),
-                buffer.duration(),
-                None,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        StatusError::check("VTCompressionSessionEncodeFrame", status)?;
-
-        Ok(())
-    }
 }
 
 // Runs after `encoder_in` is dropped and the thread finishes.

@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
-use objc2_core_media::CMSampleBuffer;
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::CVPixelBufferGetDataSize;
 use objc2_foundation::{NSError, ns_string};
 use snafu::OptionExt;
@@ -8,36 +8,26 @@ use snafu::OptionExt;
 pub(crate) const AUDIO_SAMPLE_RATE: u32 = 48000;
 
 #[derive(Clone, Debug)]
-pub(crate) struct SyncCMSampleBuffer {
-    pub(crate) buffer: CFRetained<CMSampleBuffer>,
-    pub(crate) kind: SampleBufferKind,
-}
+pub(crate) struct SyncCMSampleBuffer(pub(crate) CFRetained<CMSampleBuffer>);
 
 impl SyncCMSampleBuffer {
-    pub(crate) fn new(buffer: CFRetained<CMSampleBuffer>, kind: SampleBufferKind) -> Self {
-        Self { buffer, kind }
-    }
-
     pub(crate) fn size(&self) -> usize {
-        let block_buffer_size = unsafe { self.as_ref().total_sample_size() };
-        let image_buffer_size = match unsafe { self.as_ref().image_buffer() } {
+        let block_buffer_size = unsafe { self.0.total_sample_size() };
+        let image_buffer_size = match unsafe { self.0.image_buffer() } {
             Some(image_buffer) => CVPixelBufferGetDataSize(&image_buffer),
             None => 0,
         };
         block_buffer_size + image_buffer_size
     }
-}
 
-impl AsRef<CMSampleBuffer> for SyncCMSampleBuffer {
-    fn as_ref(&self) -> &CMSampleBuffer {
-        &self.buffer
+    pub(crate) fn pts(&self) -> CMTime {
+        unsafe { self.0.presentation_time_stamp() }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SampleBufferKind {
-    Video,
     Audio,
+    Video,
 }
 
 // SAFETY: CMSampleBuffer probably wouldn't be modified after the encoding completes

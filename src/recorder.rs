@@ -9,6 +9,7 @@ pub(crate) mod writer;
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use objc2_core_media::CMClock;
 use parking_lot::Mutex;
 
 use crate::error::GetRecordingError;
@@ -60,10 +61,20 @@ impl Recorder {
 
 impl Recorder {
     pub fn get(&self) -> Result<Option<Unmuxed>, GetRecordingError> {
-        let recording = self.queue.lock().get();
         match self.error.get() {
-            None => Ok(recording),
-            Some(err) => Err(GetRecordingError::new(recording, err)),
+            None => {
+                // Stream hasn't errored.
+                let now = unsafe { CMClock::host_time_clock().time().seconds() };
+                let recording = self.queue.lock().get(now);
+                Ok(recording)
+            }
+            Some((err, err_at)) => {
+                // Stream errored at `err_at` seconds. Since the stream doesn't output frames
+                // after error, we pretend we're at `err_at` seconds right now and get frames based
+                // on this time.
+                let recording = self.queue.lock().get(err_at);
+                Err(GetRecordingError::new(recording, err))
+            }
         }
     }
 }
