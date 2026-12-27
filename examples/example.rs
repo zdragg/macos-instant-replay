@@ -13,7 +13,7 @@ use std::{
 };
 
 use macos_instant_replay::{
-    config::{Channels, Codec, ContentFilter, NonZeroDuration, RecorderConfig},
+    config::{Channels, Codec, ContentFilter, NonZeroDuration, PickerTargets, RecorderConfig},
     error::{PickContentErrorKind, RecordingError, RecordingErrorKind},
 };
 
@@ -28,7 +28,7 @@ fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
 
     // shows the system picker
-    let filter = match ContentFilter::pick() {
+    let filter = match ContentFilter::pick(PickerTargets::default()) {
         Ok(filter) => filter,
         Err(err) => match err.kind() {
             PickContentErrorKind::UserCancelled => {

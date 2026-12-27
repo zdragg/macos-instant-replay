@@ -15,7 +15,7 @@ pub struct PickContentError(InnerPickContentError);
 #[derive(Debug, snafu::Snafu)]
 enum InnerPickContentError {
     #[snafu(transparent)]
-    UnsupportedOsVersion { source: version::UnsupportedOSVersionError },
+    UnsupportedOSVersion { source: version::UnsupportedOSVersionError },
 
     #[snafu(display("user cancelled content selection"))]
     UserCancelled,
@@ -27,6 +27,7 @@ enum InnerPickContentError {
 impl PickContentError {
     pub fn kind(&self) -> PickContentErrorKind {
         match self.0 {
+            InnerPickContentError::UnsupportedOSVersion { .. } => PickContentErrorKind::UnsupportedOSVerisonError,
             InnerPickContentError::UserCancelled => PickContentErrorKind::UserCancelled,
             _ => PickContentErrorKind::Internal,
         }
@@ -37,7 +38,48 @@ impl PickContentError {
 #[non_exhaustive]
 pub enum PickContentErrorKind {
     UserCancelled,
+    UnsupportedOSVerisonError,
     Internal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PickerTargets {
+    single_window: bool,
+    multiple_windows: bool,
+    single_application: bool,
+    multiple_applications: bool,
+    single_display: bool,
+}
+
+impl Default for PickerTargets {
+    fn default() -> Self {
+        Self {
+            single_window: true,
+            multiple_windows: false,
+            single_application: false,
+            multiple_applications: false,
+            single_display: true,
+        }
+    }
+}
+
+impl From<PickerTargets> for SCContentSharingPickerMode {
+    fn from(value: PickerTargets) -> Self {
+        let PickerTargets {
+            single_window,
+            multiple_windows,
+            single_application,
+            multiple_applications,
+            single_display,
+        } = value;
+        let mut flags = SCContentSharingPickerMode::empty();
+        flags.set(SCContentSharingPickerMode::SingleWindow, single_window);
+        flags.set(SCContentSharingPickerMode::MultipleWindows, multiple_windows);
+        flags.set(SCContentSharingPickerMode::SingleApplication, single_application);
+        flags.set(SCContentSharingPickerMode::MultipleApplications, multiple_applications);
+        flags.set(SCContentSharingPickerMode::SingleDisplay, single_display);
+        flags
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -60,7 +102,7 @@ impl ContentFilter {
         Self(filter.retain())
     }
     /// Either picks a single window or a single display.
-    pub fn pick() -> Result<Self, PickContentError> {
+    pub fn pick(targets: PickerTargets) -> Result<Self, PickContentError> {
         version::is_supported()?;
 
         // https://github.com/JXA-Cookbook/JXA-Cookbook/issues/27#issuecomment-277517668
@@ -71,7 +113,7 @@ impl ContentFilter {
 
         let config = unsafe { SCContentSharingPickerConfiguration::new() };
         unsafe {
-            config.setAllowedPickerModes(SCContentSharingPickerMode::all());
+            config.setAllowedPickerModes(targets.into());
             config.setAllowsChangingSelectedContent(false);
         }
 

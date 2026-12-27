@@ -10,7 +10,7 @@ pub use crate::recorder::writer::{Muxed, Unmuxed};
 pub mod config {
     pub use crate::recorder::config::{Channels, Codec, NonZeroDuration};
     pub use crate::recorder::config::{RecorderConfig, RecorderConfigBuilder};
-    pub use crate::recorder::picker::ContentFilter;
+    pub use crate::recorder::picker::{ContentFilter, PickerTargets};
 }
 
 pub mod error {
