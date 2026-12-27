@@ -32,15 +32,15 @@ See [examples/example.rs](examples/example.rs) for a full example.
 ```rust,no_run
 use std::{fs::File, io::{BufWriter, Write}, time::Duration};
 
-use macos_instant_replay::{config::{ContentFilter, RecorderConfig}, nz_duration};
+use macos_instant_replay::config::{ContentFilter, RecorderConfig, PickerTargets, NonZeroDuration};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Let the user pick a screen or window
-    let filter = ContentFilter::pick()?;
+    let filter = ContentFilter::pick(PickerTargets::default())?;
 
     let config = RecorderConfig::builder()
         .filter(filter)
-        .buffer_duration(nz_duration!(Duration::from_secs(30))) // keep the last 30 seconds
+        .buffer_duration(NonZeroDuration::from_secs::<30>()) // keep the last 30 seconds
         .build();
     let recorder = config.start_recording_with(|error| eprintln!("recording failed: {error}"))?;
 
