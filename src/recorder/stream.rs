@@ -230,6 +230,10 @@ pub(crate) enum StreamStoppedError {
     /// [Apple's documentation](https://developer.apple.com/documentation/screencapturekit/scstreamdelegate/stream(_:didstopwitherror:)?language=objc)
     #[snafu(display("stream stopped by user"))]
     UserStopped { source: Retained<NSError> },
+
+    #[snafu(display("stream cannot find the specified source to capture"))]
+    NoCaptureSource { source: Retained<NSError> },
+
     #[snafu(display("stream failed"))]
     Failed { source: Retained<NSError> },
 }
@@ -242,10 +246,10 @@ impl StreamDelegate {
 
     fn handle_stop(&self, error: &NSError) {
         let error = Message::retain(error);
-        let error = if error.code() == SCStreamErrorCode::UserStopped.0 {
-            StreamStoppedError::UserStopped { source: error }
-        } else {
-            StreamStoppedError::Failed { source: error }
+        let error = match SCStreamErrorCode(error.code()) {
+            SCStreamErrorCode::UserStopped => StreamStoppedError::UserStopped { source: error },
+            SCStreamErrorCode::NoCaptureSource => StreamStoppedError::NoCaptureSource { source: error },
+            _ => StreamStoppedError::Failed { source: error },
         };
 
         self.ivars().error.set(error);

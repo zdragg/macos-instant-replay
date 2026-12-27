@@ -114,13 +114,21 @@ fn main() -> color_eyre::Result<()> {
                 }
             }
             Event::RecorderError(e) => {
-                let filename = if matches!(e.kind(), RecordingErrorKind::UserStopped) {
-                    println!("user stopped the stream, saving clip and exiting");
-                    "clip_before_stop.mp4"
-                } else {
-                    eprintln!("recorder broke, error chain:");
-                    eprintln!("{:?}", color_eyre::Report::new(e));
-                    "clip_before_error.mp4"
+                let filename = match e.kind() {
+                    RecordingErrorKind::UserStopped => {
+                        println!("user stopped the stream, saving clip and exiting");
+                        "clip_before_stop.mp4"
+                    }
+                    RecordingErrorKind::NoCaptureSource => {
+                        eprintln!("capture source can no longer be found, may be caused by");
+                        eprintln!("display disconnect or selected window being closed");
+                        "clip_before_disappear.mp4"
+                    }
+                    _ => {
+                        eprintln!("recorder broke, error chain:");
+                        eprintln!("{:?}", color_eyre::Report::new(e));
+                        "clip_before_error.mp4"
+                    }
                 };
 
                 // all subsequent recorder.get() will be errors

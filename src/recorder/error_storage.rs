@@ -80,6 +80,7 @@ pub(crate) enum InnerRecordingError {
 #[non_exhaustive]
 pub enum RecordingErrorKind {
     UserStopped,
+    NoCaptureSource,
     Internal,
 }
 
@@ -101,6 +102,10 @@ impl RecordingError {
             InnerRecordingError::StreamStopped {
                 source: StreamStoppedError::UserStopped { .. },
             } => RecordingErrorKind::UserStopped,
+
+            InnerRecordingError::StreamStopped {
+                source: StreamStoppedError::NoCaptureSource { .. },
+            } => RecordingErrorKind::NoCaptureSource,
 
             _ => RecordingErrorKind::Internal,
         }
