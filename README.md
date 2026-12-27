@@ -2,6 +2,8 @@
 
 macos-instant-replay is a Rust library for keeping the last few seconds of a window or display on macOS.
 
+## IN ACTIVE DEVELOPMENT, EXPECT BUGS
+
 ## Why?
 
 - ShadowPlay/Medal-style clip capture
