@@ -9,6 +9,7 @@ use crate::{
 };
 
 #[derive(Builder, Debug, Clone)]
+#[builder(derive(Debug))]
 pub struct RecorderConfig {
     // stream settings
     //
@@ -55,7 +56,7 @@ pub struct RecorderConfig {
     pub average_bit_rate: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NonZeroDuration(pub(crate) Duration);
 
 impl NonZeroDuration {

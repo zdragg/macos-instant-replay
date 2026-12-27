@@ -76,7 +76,7 @@ pub(crate) enum InnerRecordingError {
     AppendAudioBuffer { source: AppendAudioBufferError },
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RecordingErrorKind {
     UserStopped,

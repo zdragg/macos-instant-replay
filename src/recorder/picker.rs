@@ -34,7 +34,7 @@ impl PickContentError {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PickContentErrorKind {
     UserCancelled,
@@ -42,7 +42,7 @@ pub enum PickContentErrorKind {
     Internal,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct PickerTargets {
     single_window: bool,
     multiple_windows: bool,
