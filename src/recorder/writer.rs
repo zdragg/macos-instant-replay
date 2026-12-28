@@ -302,7 +302,7 @@ fn append_buffers(
     };
 
     let queue = DispatchQueue::new(
-        &format!("macos-instant-replay AVAssetWriterInput {kind} queue"),
+        &format!("remcap AVAssetWriterInput {kind} queue"),
         DispatchQueueAttr::SERIAL,
     );
 

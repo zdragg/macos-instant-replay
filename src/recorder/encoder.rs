@@ -43,46 +43,44 @@ pub(crate) fn spawn(
     let queue = Arc::new(Mutex::new(BufferQueue::new(config.buffer_duration)));
     let (video_init_tx, video_init_rx) = std::sync::mpsc::channel();
 
-    std::thread::Builder::new()
-        .name("macos-instant-replay encoder".into())
-        .spawn({
-            let queue1 = queue.clone();
-            let queue2 = queue.clone();
-            move || {
-                let mut audio_encoder = AudioEncoder::new(queue1);
-                let video_encoder = match VideoEncoder::new(config, queue2, error.clone()) {
-                    Ok(encoder) => {
-                        let _ = video_init_tx.send(Ok(()));
-                        encoder
+    std::thread::Builder::new().name("remcap encoder".into()).spawn({
+        let queue1 = queue.clone();
+        let queue2 = queue.clone();
+        move || {
+            let mut audio_encoder = AudioEncoder::new(queue1);
+            let video_encoder = match VideoEncoder::new(config, queue2, error.clone()) {
+                Ok(encoder) => {
+                    let _ = video_init_tx.send(Ok(()));
+                    encoder
+                }
+                Err(e) => {
+                    let _ = video_init_tx.send(Err(e));
+                    return;
+                }
+            };
+            while let Ok((buffer, kind)) = raw_rx.recv() {
+                if error.get().is_some() {
+                    // errored in a callback handler like on_encoded
+                    return;
+                }
+                match kind {
+                    SampleBufferKind::Audio => {
+                        if let Err(e) = audio_encoder.append(buffer) {
+                            error.set(e);
+                            return;
+                        }
                     }
-                    Err(e) => {
-                        let _ = video_init_tx.send(Err(e));
-                        return;
+                    SampleBufferKind::Video => {
+                        if let Err(e) = video_encoder.append(buffer) {
+                            error.set(e);
+                            return;
+                        }
                     }
                 };
-                while let Ok((buffer, kind)) = raw_rx.recv() {
-                    if error.get().is_some() {
-                        // errored in a callback handler like on_encoded
-                        return;
-                    }
-                    match kind {
-                        SampleBufferKind::Audio => {
-                            if let Err(e) = audio_encoder.append(buffer) {
-                                error.set(e);
-                                return;
-                            }
-                        }
-                        SampleBufferKind::Video => {
-                            if let Err(e) = video_encoder.append(buffer) {
-                                error.set(e);
-                                return;
-                            }
-                        }
-                    };
-                }
-                // exit after sender drops
             }
-        })?;
+            // exit after sender drops
+        }
+    })?;
 
     video_init_rx
         .recv()

@@ -52,7 +52,7 @@ impl StatusError {
 }
 
 pub(crate) fn missing_error() -> Retained<NSError> {
-    NSError::new(0, ns_string!("__macos-instant-replay.missingError"))
+    NSError::new(0, ns_string!("__remcap.missingError"))
 }
 
 #[derive(Debug, snafu::Snafu)]

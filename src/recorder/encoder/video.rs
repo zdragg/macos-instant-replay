@@ -64,6 +64,7 @@ impl VideoEncoder {
         let session =
             unsafe { CFRetained::from_raw(NonNull::new(session_ptr).context(CreateVTCompressionSessionSnafu)?) };
 
+        // initialize here so any later errors drop VideoEncoder and invalidate the session
         let encoder = VideoEncoder {
             session,
             _output_context_ptr: output_context_ptr,

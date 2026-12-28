@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 
-use macos_instant_replay::{
+use remcap::{
     config::{Channels, Codec, ContentFilter, NonZeroDuration, PickerTargets, RecorderConfig},
     error::{PickContentErrorKind, RecordingError, RecordingErrorKind},
 };

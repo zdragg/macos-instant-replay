@@ -1,6 +1,6 @@
-# macos-instant-replay
+# remcap
 
-macos-instant-replay is a Rust library for keeping the last few seconds of a window or display on macOS.
+`remcap` is a Rust library for keeping the last few seconds of a window or display on macOS.
 
 ## IN ACTIVE DEVELOPMENT, EXPECT BUGS
 
@@ -19,10 +19,10 @@ macos-instant-replay is a Rust library for keeping the last few seconds of a win
 
 ## Installation
 
-Use [cargo](https://doc.rust-lang.org/cargo/) to add macos-instant-replay as a dependency.
+Use [cargo](https://doc.rust-lang.org/cargo/) to add remcap as a dependency.
 
 ```sh
-cargo add macos-instant-replay
+cargo add remcap
 ```
 
 ## Usage
@@ -34,7 +34,7 @@ See [examples/example.rs](examples/example.rs) for a full example.
 ```rust,no_run
 use std::{fs::File, io::{BufWriter, Write}, time::Duration};
 
-use macos_instant_replay::config::{ContentFilter, RecorderConfig, PickerTargets, NonZeroDuration};
+use remcap::config::{ContentFilter, RecorderConfig, PickerTargets, NonZeroDuration};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Let the user pick a screen or window
